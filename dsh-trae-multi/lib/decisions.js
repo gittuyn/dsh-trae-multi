@@ -211,7 +211,7 @@ export function activeAccountOf({ accounts, pinned, readings, now = Date.now() }
 }
 
 /**
- * One account id from a credential, exactly as dsh-connect-trae computes it.
+ * One account id from a credential, exactly as the Trae protocol computes it.
  *
  * `edition` + a stable account handle, hashed to 24 hex characters. Kept identical
  * to the upstream helper so an account imported by either plugin is the same row.

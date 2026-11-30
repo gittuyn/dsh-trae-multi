@@ -29,8 +29,7 @@
     "@deepseek-ai/dsh-llm-pi-ai": "*",
     "@deepseek-ai/dsh-settings": "*",
     "@deepseek-ai/dsh-atomic-write": "*",
-    "@earendil-works/pi-ai": "*",
-    "dsh-connect-trae": "*"
+    "@earendil-works/pi-ai": "*"
   },
   "dsh": {
     "bundle": {

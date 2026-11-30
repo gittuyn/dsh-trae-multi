@@ -3,6 +3,15 @@
 Every release, newest first. Versions follow the plugin's own `package.json`; the
 repository tags are `v<version>`.
 
+## Unreleased
+
+- **Standalone:** the Trae protocol implementation is now vendored as
+  `lib/trae-protocol.js` (pinned to `dsh-connect-trae@4.19.3`, MIT, licence text in
+  `lib/TRAE-PROTOCOL-LICENSE.txt`). No other plugin is required; the plugin no
+  longer goes inactive after a profile update removes `dsh-connect-trae`.
+- **Fixed:** the credits popover in the composer now names the account currently
+  paying, with an `auto` / `pinned` tag, and marks that account in the row list.
+
 ## v0.11.1 — expiry windows narrowed to 1 day / 3 days
 
 - **Changed:** the credit lookout windows are now **1 day** and **3 days** (they were

@@ -23,7 +23,7 @@ jobs:
       - name: Parse every JavaScript file
         run: |
           set -e
-          for file in dsh-trae-multi/index.js dsh-trae-multi/client.js; do
+          for file in dsh-trae-multi/index.js dsh-trae-multi/client.js dsh-trae-multi/lib/trae-protocol.js dsh-trae-multi/lib/decisions.js; do
             node --check "$file"
             echo "ok  $file"
           done

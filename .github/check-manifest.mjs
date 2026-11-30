@@ -63,6 +63,20 @@ check("dsh.client.inject lists ui-slots", Array.isArray(client?.inject) && clien
 check("dsh.client.inject lists locale", Array.isArray(client?.inject) && client.inject.includes("@deepseek-ai/dsh-client-locale"));
 check("declared client entry exists", existsSync(join(pkgDir, "client.js")));
 
+// The vendored protocol bundle is the reason this plugin is standalone. Keep a
+// check that it exists and does not re-export the peer's apply(), which would
+// register a second provider set behind the host's back.
+const protocolPath = join(pkgDir, "lib", "trae-protocol.js");
+check("vendored protocol exists", existsSync(protocolPath));
+if (existsSync(protocolPath)) {
+  const source = readFileSync(protocolPath, "utf8");
+  const exportMatch = source.match(/export\s*\{([^}]*)\}\s*;?\s*$/);
+  const exported = (exportMatch?.[1] ?? "").split(",").map((item) => item.trim()).filter(Boolean);
+  check("vendored protocol exports a symbol list", exported.length > 0, `${exported.length} symbol(s)`);
+  check("vendored protocol does not export apply", !exported.includes("apply"));
+  check("vendored protocol exports TraeCatalog", exported.includes("TraeCatalog"));
+}
+
 // Locale resources referenced by the exports glob.
 for (const lang of ["en", "zh"]) {
   check(`locale/${lang}.json exists`, existsSync(join(pkgDir, "locale", `${lang}.json`)));

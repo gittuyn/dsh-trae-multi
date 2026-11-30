@@ -1,12 +1,13 @@
 /**
  * dsh-trae-multi — several trae.cn accounts serving at the same time.
  *
- * dsh-connect-trae registers exactly one provider per region (`trae`, `trae-global`,
- * `trae-enterprise`) and rotates accounts only *after* a request fails. Every request
- * therefore runs against a single account, and a second account can never serve while
- * the first one is busy.
+ * The usual Trae integration registers exactly one provider per region
+ * (`trae`, `trae-global`, `trae-enterprise`) and rotates accounts only *after* a
+ * request fails. Every request therefore runs against a single account, and a
+ * second account can never serve while the first one is busy.
  *
- * This plugin keeps the same upstream protocol but inverts the mapping: one provider
+ * This plugin bundles the same upstream protocol locally (lib/trae-protocol.js)
+ * but inverts the mapping: one provider
  * id per signed-in account. Each provider owns its own loopback route and its own
  * upstream client bound to that account's credential, so two concurrent requests on
  * two providers reach two different accounts. On top of that it registers one
@@ -17,9 +18,12 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statS
 import { createHash } from "node:crypto";
 import { homedir, hostname, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
 import z from "@deepseek-ai/schemastery";
 import { resolveDshHome } from "@deepseek-ai/dsh-home-paths";
+// Vendored, pinned Trae protocol implementation: no other plugin is required.
+// apply() is deliberately not exported by this module, so importing it cannot
+// register a second provider/route set.
+import * as trae from "./lib/trae-protocol.js";
 // Pure decisions (model classification, credit windows, account ranking) live in
 // ./lib/decisions.js so they can be exercised without starting the Host. The
 // names imported here shadow nothing: index.js keeps its own thin wrappers below.
@@ -95,7 +99,7 @@ export const Config = z.object({
     .boolean()
     .default(false)
     .description(
-      "Deprecated and ignored: the plugin now scans the local Trae client itself and never reads dsh-connect-trae's account file.",
+      "Deprecated and ignored: the plugin now scans the local Trae client itself and never reads another plugin's account file.",
     ),
   autoCheckin: z
     .boolean()
@@ -113,7 +117,7 @@ const REGION = "cn";
 const NUL = String.fromCharCode(0);
 const DEBUG_LOG_LIMIT_BYTES = 512 * 1024;
 
-/** Account id, computed exactly like dsh-connect-trae does (that helper is not exported). */
+/** Account id, computed exactly like the Trae protocol does (that helper is not exported). */
 function accountIdOf(credential) {
   const stable = `${credential.edition}${NUL}${credential.userId || credential.accountName || "unknown"}`;
   return createHash("sha256").update(stable).digest("hex").slice(0, 24);
@@ -125,46 +129,6 @@ function providerIdOf(accountId) {
 
 function isOurProvider(provider) {
   return provider === AGGREGATE_PROVIDER || provider.startsWith(PROVIDER_PREFIX);
-}
-
-/**
- * Load dsh-connect-trae so its protocol implementation can be reused instead of
- * copied. A bare specifier works when the package is resolvable from the profile
- * layer; for a bundle installed from a directory outside the profile it does not,
- * so fall back to importing the file by absolute URL.
- */
-async function loadConnectTrae(report) {
-  try {
-    const module = await import("dsh-connect-trae");
-    report.source = "bare specifier";
-    return module;
-  } catch (error) {
-    report.bareError = error?.message ?? String(error);
-  }
-  const home = resolveDshHome();
-  const candidates = [];
-  const profileDir = process.env["DSH_PROFILE_DIR"];
-  if (typeof profileDir === "string" && profileDir !== "") candidates.push(profileDir);
-  const profilesRoot = join(home, "profiles");
-  try {
-    for (const entry of readdirSync(profilesRoot, { withFileTypes: true })) {
-      if (entry.isDirectory()) candidates.push(join(profilesRoot, entry.name));
-    }
-  } catch {
-    /* no profiles tree */
-  }
-  for (const dir of candidates) {
-    const file = join(dir, "node_modules", "dsh-connect-trae", "lib", "index.js");
-    if (!existsSync(file)) continue;
-    try {
-      const module = await import(pathToFileURL(file).href);
-      report.source = file;
-      return module;
-    } catch (error) {
-      report.importErrors = [...(report.importErrors ?? []), `${file}: ${error?.message}`];
-    }
-  }
-  return undefined;
 }
 
 /** Stable device identity for upstream headers, persisted so it survives restarts. */
@@ -414,7 +378,6 @@ export function apply(ctx, config) {
   };
 
   let stopped = false;
-  let trae;
   let store;
   let catalog;
   let shim;
@@ -755,7 +718,7 @@ export function apply(ctx, config) {
    * It has to be the account's own LOGIN device id — the one a real Trae client
    * signed in with. A synthesized id is refused with `9074` every time: measured
    * 2026-11-28 on one token inside one minute, a derived hash
-   * (`sha256("trae-checkin\0<device>\0<account>")`, the rule dsh-connect-trae
+   * (`sha256("trae-checkin\0<device>\0<account>")`, the rule the Trae protocol
    * applies through its perAccountCheckinDevice option) and two freshly generated
    * ids all answered `9074 当前参与用户太多`, while a device id a real client had
    * registered answered `code 0` for that same account.
@@ -881,7 +844,7 @@ export function apply(ctx, config) {
       }
       let claimed = await client.claimCheckin();
       // 9074 is upstream back-pressure rather than a refusal, and it clears within
-      // seconds. dsh-connect-trae retries twice five seconds apart for the same
+      // seconds. The Trae protocol retries twice five seconds apart for the same
       // reason; a single tap here would otherwise report "busy" for a slot that is
       // actually free.
       for (let attempt = 0; claimed.code === 9074 && attempt < 2; attempt += 1) {
@@ -1687,7 +1650,7 @@ export function apply(ctx, config) {
 
   /** Re-check the account set and rebuild providers only when it actually changed. */
   const sync = async () => {
-    if (stopped || trae === undefined) return;
+    if (stopped) return;
     let next;
     try {
       next = await readAccounts();
@@ -1819,7 +1782,7 @@ export function apply(ctx, config) {
     res.end(payload);
   };
 
-  /** Same trust rule dsh-connect-trae applies: loopback origins only. */
+  /** Same trust rule the Trae protocol applies: loopback origins only. */
   const loopbackOrigin = (req) => {
     const raw = req.headers.origin;
     if (typeof raw !== "string" || raw === "") return true;
@@ -1968,7 +1931,7 @@ export function apply(ctx, config) {
   /**
    * The settings page's data channel.
    *
-   * HTTP routes rather than the typert RPC: this is the same seam dsh-connect-trae
+   * HTTP routes rather than the typert RPC: this is the same seam the Trae protocol
    * uses, it needs no generated codec, and the page can be reloaded independently
    * of the host bundle. Every route is loopback-only and none of them run on their
    * own — the page drives them, so an idle GUI costs nothing.
@@ -2369,18 +2332,10 @@ export function apply(ctx, config) {
   };
 
   void (async () => {
-    const report = {};
-    trae = await loadConnectTrae(report);
-    status.trae = { loaded: trae !== undefined, ...report };
+    status.trae = { loaded: true, source: "bundled lib/trae-protocol.js (dsh-connect-trae 4.19.3)" };
     persist();
-    if (trae === undefined) {
-      status.phase = "no-connect-trae";
-      persist();
-      trace("dsh-connect-trae is required for its Trae protocol implementation but was not found; the plugin stays inactive");
-      return;
-    }
     if (stopped) return;
-    trace(`loaded dsh-connect-trae from ${report.source}`);
+    trace("using bundled Trae protocol implementation (no external plugin required)");
 
     catalog = new trae.TraeCatalog(REGION);
     const fallback = trae.fallbackModelsFor(REGION);
@@ -2388,9 +2343,9 @@ export function apply(ctx, config) {
 
     // `ownPath` (not `storagePath`) is the right knob here: it makes this store keep
     // its OWN per-account copies in .trae-multi-auth.<region>.json instead of writing
-    // into dsh-connect-trae's .trae-auth.<region>.json, while `candidates()` keeps
+    // into the generic .trae-auth.<region>.json of a single-account plugin, while `candidates()` keeps
     // reading the real Trae desktop storage so a new client login is mirrored in
-    // automatically. Sharing one file with dsh-connect-trae would make both plugins
+    // automatically. Sharing one file with a single-account plugin would make both plugins
     // rewrite each other's copies on every refresh.
     store = new trae.TraeCredentialStore({
       region: REGION,

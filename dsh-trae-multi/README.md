@@ -2,11 +2,9 @@
 
 Several `trae.cn` accounts serving **at the same time**, using each account's own quota.
 
-`dsh-connect-trae` registers exactly one provider per region (`trae`) and only rotates
-accounts *after* a request fails, so at any moment a single account is doing all the
-work. This bundle keeps the same upstream protocol and inverts the mapping: one
-provider per signed-in account, each with its own loopback route and its own upstream
-client bound to that account's credential.
+This bundle keeps the Trae upstream protocol self-contained and inverts the usual
+one-provider-per-region mapping: one provider per signed-in account, each with its own
+loopback route and its own upstream client bound to that account's credential.
 
 ## What you get in the model picker
 
@@ -37,9 +35,10 @@ what the upstream said.
 | `autoCheckin` | `true` | claim each account's daily check-in reward |
 | `checkinIntervalMinutes` | `30` | how often a round looks for accounts still needing today's claim |
 
-This plugin owns its account discovery. It scans the machine's Trae clients itself
-and never reads another plugin's account file — `dsh-connect-trae` may be absent,
-disabled or pointed somewhere else and nothing here changes.
+This plugin is fully standalone. It scans the machine's Trae clients itself, owns its
+account store, and bundles the exact pinned Trae protocol implementation it needs
+(`lib/trae-protocol.js`, from `dsh-connect-trae@4.19.3`, MIT). No other plugin needs to
+be installed, enabled, or configured for this one to work.
 
 ## Account discovery
 
@@ -82,10 +81,15 @@ accounts coexist because each owns a directory.
 
 Accounts land in `$DSH_HOME/.trae-multi-auth.cn.json`.
 
-## Requirement
+## Requirements
 
-`dsh-connect-trae` must be installed: this bundle reuses its Trae protocol
-implementation instead of copying it.
+No other DSH plugin is required. The only dependencies are DSH platform libraries
+(`@deepseek-ai/*`, `@earendil-works/pi-ai`) that the host already provides. The Trae
+protocol — encrypted `storage.json` parsing, credential refresh, upstream clients and
+catalog handling — is vendored into `lib/trae-protocol.js` under the MIT license in
+`lib/TRAE-PROTOCOL-LICENSE.txt`, pinned to `dsh-connect-trae@4.19.3`. Its `apply()`
+plugin entry was deliberately removed: importing the local copy never registers a
+second provider or route set.
 
 ## Managing accounts in the GUI
 
@@ -158,9 +162,10 @@ The page talks to the host over nine JSON routes under `/plugins/dsh-trae-multi/
 trae.cn keeps **one active session per device**, and "device" is the id the login was
 minted on. The id lives in the Trae profile (`iCubeAuthInfo://icube-dc:<id>` in
 `User/globalStorage/storage.json`) together with the key pair that signs token
-refreshes. `dsh-connect-trae` reads that identity from the local Trae installation,
-so every account shares it — signing in as a second account made the server drop the
-first one's session and the next request came back `401` with `code 1001`.
+refreshes. This plugin reads that identity from the local Trae installation into each
+account's mirror; signing in as a second account in the same client directory made the
+server drop the first one's session and the next request came back `401` with `code
+1001`.
 
 Deriving a different id per account does **not** work: a refresh token is only
 exchangeable by the exact device that minted it, and the same DeviceID with a
@@ -366,7 +371,7 @@ account signed in on its own profile.
 
 A synthesized id does not work. Measured 2026-11-28 against one token inside one
 minute: a derived hash `sha256("trae-checkin\0<device>\0<account>")` (the rule
-`dsh-connect-trae` applies through `perAccountCheckinDevice`) and two freshly
+the connect-trae protocol applies through `perAccountCheckinDevice`) and two freshly
 generated ids all answered `9074 当前参与用户太多`, while the account's real login
 device answered for the same claim. So `9074` is not only load — it is also what the
 gateway returns for a device id no client ever registered, which makes a derived id

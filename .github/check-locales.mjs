@@ -73,7 +73,7 @@ for (const key of used) {
 const families = [
   { pattern: /t\(`composer\.state\.\$\{[^}]+\}`\)/, prefix: "composer.state.", values: ["ready", "cooling", "failed", "unknown"] },
   { pattern: /t\(`label\.checkinOutcome\.\$\{[^}]+\}`\)/, prefix: "label.checkinOutcome.", values: ["claimed", "already", "device-blocked", "disabled", "refused", "no-device", "busy", "failed"] },
-  { pattern: /t\(`phase\.\$\{[^}]+\}`\)/, prefix: "phase.", values: ["starting", "no-connect-trae", "no-account", "disabled", "register-failed", "failed", "stopped"] },
+  { pattern: /t\(`phase\.\$\{[^}]+\}`\)/, prefix: "phase.", values: ["starting", "no-account", "disabled", "register-failed", "failed", "stopped"] },
 ];
 for (const family of families) {
   if (!family.pattern.test(source)) continue;

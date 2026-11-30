@@ -205,7 +205,6 @@ window.__ModuleLoader__.load({
       "label.checkinOutcome.busy": "上游繁忙 / 设备未被识别",
       "label.checkinOutcome.failed": "失败",
       "phase.starting": "插件启动中，稍候会自动刷新。",
-      "phase.no-connect-trae": "未找到 dsh-connect-trae，本插件依赖它的 Trae 协议实现，当前处于停用状态。",
       "phase.no-account": "已加载，但还没有可用的 trae.cn 账号。",
       "phase.disabled": "perAccount 与 aggregate 都关闭了，不会注册任何模型入口。",
       "phase.register-failed": "账号已读到，但注册模型入口失败，详情见下方错误。",
@@ -407,7 +406,6 @@ window.__ModuleLoader__.load({
       "label.checkinOutcome.busy": "Upstream busy / device not recognised",
       "label.checkinOutcome.failed": "failed",
       "phase.starting": "The plugin is starting; this page refreshes by itself.",
-      "phase.no-connect-trae": "dsh-connect-trae was not found. This plugin reuses its Trae protocol implementation, so it is inactive.",
       "phase.no-account": "Loaded, but there is no usable trae.cn account yet.",
       "phase.disabled": "Both perAccount and aggregate are off, so no model entry is registered.",
       "phase.register-failed": "Accounts were read, but registering the model entries failed — see the error below.",
@@ -2429,7 +2427,7 @@ window.__ModuleLoader__.load({
           registerSeat(
             ctx,
             // ctx.slots.inject() waits on a slot NAME. The `name#id` form used
-            // by dsh-connect-trae is a log identity, not a slot key, so passing
+            // by the Trae protocol is a log identity, not a slot key, so passing
             // it here parks the callback forever and nothing is ever registered.
             "settings.section",
             () => {

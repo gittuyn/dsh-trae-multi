@@ -21,11 +21,10 @@ want to pin a billing account per conversation. They are off by default.
 ## Requirements
 
 - DeepSeek Harness with the Web GUI (`dsh web`).
-- [`dsh-connect-trae`](https://www.npmjs.com/package/dsh-connect-trae) installed in
-  the same profile — this plugin reuses its Trae protocol implementation instead of
-  copying it.
 - At least one signed-in `trae.cn` account, obtained either in the Trae CN client or
-  by pasting credentials on the settings page.
+  by pasting credentials on the settings page. No other plugin is required: the
+  Trae protocol implementation is vendored in `dsh-trae-multi/lib/trae-protocol.js`
+  (pinned to `dsh-connect-trae@4.19.3`, MIT).
 
 ## How accounts are discovered
 

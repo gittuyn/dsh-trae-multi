@@ -42,9 +42,9 @@ This is a DSH bundle. From a DSH session:
 plugin_manager install_bundle  target: <path to this checkout>
 ```
 
-or point the profile's `package.json` at it. It imports
-[`dsh-connect-trae`](https://www.npmjs.com/package/dsh-connect-trae) for the Trae
-protocol implementation, so that package must be installed.
+or point the profile's `package.json` at it. It is fully standalone: the Trae
+protocol implementation is vendored in `dsh-trae-multi/lib/trae-protocol.js`, so
+no other plugin needs to be installed.
 
 ## Documentation
 
@@ -58,7 +58,6 @@ Two PowerShell helpers for running the Trae client on one profile per account ar
 ## Requirements
 
 - DeepSeek Harness with the Web GUI (`dsh web`)
-- `dsh-connect-trae` installed in the same profile
 - A signed-in `trae.cn` account, obtained either in the Trae CN client or by
   pasting credentials on the settings page
 
