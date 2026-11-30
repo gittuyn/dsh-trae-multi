@@ -1,0 +1,62 @@
+name: verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  syntax:
+    name: Syntax and manifest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # The plugin ships plain ESM with no build step, so the cheapest honest
+      # gate is "does every file parse" plus "do the declared facts match the
+      # files on disk". That is what a broken edit most often violates.
+      - name: Parse every JavaScript file
+        run: |
+          set -e
+          for file in dsh-trae-multi/index.js dsh-trae-multi/client.js; do
+            node --check "$file"
+            echo "ok  $file"
+          done
+
+      - name: Validate JSON files
+        run: |
+          set -e
+          for file in dsh-trae-multi/package.json \
+                      dsh-trae-multi/locale/en.json \
+                      dsh-trae-multi/locale/zh.json; do
+            node -e "JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8'))" "$file"
+            echo "ok  $file"
+          done
+
+      - name: Check the manifest against the files it declares
+        run: node .github/check-manifest.mjs
+
+      - name: Check client locale coverage
+        run: node .github/check-locales.mjs
+
+  secrets:
+    name: No credentials committed
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Trae tokens, GitHub tokens and JWTs have recognisable shapes. This is a
+      # guard against an accidental paste, not a substitute for reviewing a diff.
+      - name: Scan for credential shapes
+        run: |
+          set -e
+          if grep -rInE 'eyJ[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}' \
+               --include='*.js' --include='*.json' --include='*.md' . ; then
+            echo "::error::a credential-shaped string was found in the repository"
+            exit 1
+          fi
+          echo "no credential shapes found"
