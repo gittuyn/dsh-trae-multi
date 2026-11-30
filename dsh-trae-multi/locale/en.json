@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Trae CN multi-account",
+    "description": "Keep several trae.cn accounts signed in and spending their own quota at the same time: one model entry per account, plus one entry that rotates across all of them; the settings page ticks which models are offered, records each account's login directory and claims the daily check-in."
+  }
+}

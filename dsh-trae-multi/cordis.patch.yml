@@ -1,0 +1,6 @@
+# Register one Trae provider per signed-in trae.cn account.
+# Each account gets its own provider id, its own loopback route and its own
+# upstream client, so several accounts can serve requests at the same time.
+- insert:
+    - id: dsh-trae-multi
+      name: dsh-trae-multi

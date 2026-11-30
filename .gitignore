@@ -1,0 +1,38 @@
+# Nothing secret ever belongs in this repository.
+#
+# Trae credentials, device identities and mirrored logins are all runtime state
+# that lives under $DSH_HOME, but the shapes are listed here too so a copy that
+# ends up beside the sources can never be committed by accident.
+.trae-auth.*.json
+.trae-multi-auth.*.json
+.trae-multi-auth.*.json.deleted
+.trae-multi-identity.*.json
+.trae-multi-profiles.*.json
+.trae-multi-account.*.json
+.trae-multi-models.*.json
+.trae-multi-checkin.*.json
+.trae-multi-status.*.json
+.trae-multi*.log
+.trae-multi-device.json
+
+# A full Trae user-data directory, if anyone drops one here to test the scanner.
+profiles/
+
+# Editors and OS noise.
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Node (this package has no runtime deps of its own, but keep it tidy).
+node_modules/
+npm-debug.log*
+pnpm-debug.log*
+
+# Local scratch space used while developing the plugin.
+_*.json
+_*.mjs
+_*.html
+_*.png
