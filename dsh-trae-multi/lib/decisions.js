@@ -1,0 +1,227 @@
+/**
+ * Pure decisions this plugin makes, extracted so they can be tested without a
+ * running DeepSeek Harness.
+ *
+ * Everything here is a function of its arguments: no filesystem, no network, no
+ * clock reading except where a timestamp is passed in. That is deliberate — the
+ * rules below are the ones that decide which account spends real credits, and a
+ * rule that can only be checked by starting the whole Host is a rule nobody
+ * checks. `index.js` imports these; the tests import the same file.
+ */
+
+/** The official Trae CN built-in roster (docs.trae.cn/ide_trae-built-in-models). */
+export const OFFICIAL_MODELS = Object.freeze([
+  "Seed-2.1-Turbo",
+  "Seed-2.1-Pro-0915",
+  "Seed-Evolving",
+  "Seed-Code",
+  "GLM-5.4",
+  "GLM-5.3-Flash",
+  "GLM-5.3-FlashX",
+  "GLM-5.3",
+  "DeepSeek-V4.1-Flash",
+  "DeepSeek-V4-Pro",
+  "Kimi-K3.1-Pro-Highspeed",
+  "Kimi-K3.1-Pro",
+  "Kimi-K3",
+  "MiMo-V2.6-Flash",
+  "MiMo-V2.6-Pro",
+  "MiniMax-M3.1-Flash",
+  "MiniMax-M3",
+  "Step-5-Preview",
+  "Qwen4-Max",
+  "Qwen3.8-Flash",
+  "Qwen3.8-Max",
+]);
+
+/**
+ * Ids that are internal plumbing rather than a model a user picks in a chat.
+ *
+ * Measured against a live CN directory (2026-11-30): title rewriting, input
+ * optimisation, the fast-apply edit path and the helper agents the client runs
+ * behind the scenes all advertise themselves as callable models.
+ */
+export const INTERNAL_MODEL_IDS = Object.freeze([
+  "title_generation",
+  "input_optimization",
+  "fast_apply",
+  "fast_apply_new",
+  "summary",
+  "aquila",
+  "sagitta",
+  "browser_use_subagent",
+  "computer_use_subagent",
+  "explore_sub_agent_v2",
+  "search_agent_qwen_fast",
+  "search_agent_qwen_fast-0710",
+  "file_search_agent",
+]);
+
+const OFFICIAL_SET = new Set(OFFICIAL_MODELS);
+const INTERNAL_SET = new Set(INTERNAL_MODEL_IDS);
+
+/** Prefix Trae CN uses for a model the USER wired up with their own API key. */
+export const CUSTOM_MODEL_PREFIX = "custom_model";
+
+/**
+ * Whether a live catalog row is on Trae CN's official built-in roster.
+ *
+ * A model is not official when it is a custom third-party model or one of the
+ * client's own helpers. Everything else that appears in the directory but is not
+ * on the published list is `legacy`: still served, no longer advertised.
+ */
+export function isOfficialModel(model) {
+  const id = String(model?.id ?? "");
+  if (id.startsWith(CUSTOM_MODEL_PREFIX)) return false;
+  if (INTERNAL_SET.has(id)) return false;
+  const name = typeof model?.name === "string" ? model.name : id;
+  return OFFICIAL_SET.has(name);
+}
+
+/** Where a catalog row came from: `custom`, `internal`, `official` or `legacy`. */
+export function modelSource(model) {
+  const id = String(model?.id ?? "");
+  if (id.startsWith(CUSTOM_MODEL_PREFIX)) return "custom";
+  if (INTERNAL_SET.has(id)) return "internal";
+  return isOfficialModel(model) ? "official" : "legacy";
+}
+
+/**
+ * What one catalog row is, and what it costs.
+ *
+ * `creditMultiplier` is upstream's `features.consumption_rate.data.rate`, the
+ * credits per million tokens. An ABSENT rate means "upstream did not state one",
+ * never "free" — every live parse path guards the rate with `> 0`, so a literal
+ * `0` only ever comes from a saved catalog.
+ *
+ * `activityDiscount.member` is a MEMBER DISCOUNT, not a subscription-only gate:
+ * the models carrying it are exactly the ones the pricing page discounts.
+ */
+export function modelEconomics(model) {
+  const id = String(model?.id ?? "");
+  const source = modelSource(model);
+  const rate = model?.creditMultiplier;
+  const hasRate = typeof rate === "number" && Number.isFinite(rate);
+
+  const pick = (branch) => {
+    if (branch === undefined || branch === null || typeof branch !== "object") return undefined;
+    const out = {};
+    if (typeof branch.rate === "number" && Number.isFinite(branch.rate)) out.rate = branch.rate;
+    if (typeof branch.beforeRate === "number" && Number.isFinite(branch.beforeRate)) out.beforeRate = branch.beforeRate;
+    if (typeof branch.discountPercent === "number" && Number.isFinite(branch.discountPercent)) {
+      out.discountPercent = branch.discountPercent;
+    }
+    return Object.keys(out).length === 0 ? undefined : out;
+  };
+  const member = pick(model?.activityDiscount?.member);
+  const current = pick(model?.activityDiscount?.current);
+
+  // A custom model bills its own provider directly and never touches Trae
+  // credits, so it must not be sorted as if its (absent) rate were cheapest.
+  const tier = source === "custom" ? "custom" : member !== undefined ? "member" : "credit";
+  return {
+    source,
+    tier,
+    /** False means no Trae credits are spent — stronger than "rate unknown". */
+    billed: source === "custom" ? false : hasRate,
+    ...(hasRate ? { creditRate: rate } : {}),
+    ...(member === undefined
+      ? {}
+      : {
+          memberRate: member.rate,
+          memberBefore: member.beforeRate,
+          memberDiscountPercent: member.discountPercent,
+        }),
+    ...(current === undefined ? {} : { current }),
+    ...(model?.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
+    ...(model?.multimodal === true ? { multimodal: true } : {}),
+    ...(model?.reasoningSupported === true ? { reasoning: true } : {}),
+  };
+}
+
+/** The two lookout windows, in milliseconds: 1 day and 3 days. */
+export const CREDIT_WINDOWS_MS = Object.freeze([1 * 86400000, 3 * 86400000]);
+
+/**
+ * Credits from one account that die inside `windowMs`, from `now`.
+ *
+ * Each pack carries its own expiry, and only the parts dying soonest change what
+ * the user should do next. A pack with no stated limit is skipped: it cannot be
+ * valued from this data, and guessing would be worse than leaving it out.
+ */
+export function expiringOf(reading, windowMs, now = Date.now()) {
+  if (!Array.isArray(reading?.packs)) return 0;
+  const cutoff = now + windowMs;
+  let sum = 0;
+  for (const pack of reading.packs) {
+    const end = typeof pack?.endTimeMs === "number" ? pack.endTimeMs : undefined;
+    if (end === undefined || end > cutoff) continue;
+    const limit = typeof pack.limit === "number" ? pack.limit : undefined;
+    if (limit === undefined) continue;
+    const used = typeof pack.consumed === "number" ? pack.consumed : 0;
+    sum += Math.max(0, limit - used);
+  }
+  return Math.round(sum * 100) / 100;
+}
+
+/**
+ * Order accounts by "who should spend next": the most credits expiring within the
+ * 3-day window first, then the largest remaining balance.
+ *
+ * Expiring credits dominate deliberately. 100 credits dying tomorrow are worth
+ * more, in the only sense that matters here, than 5000 credits dying next year:
+ * the first are lost if unused, the second keep their value.
+ */
+export function rankAccounts(entries, now = Date.now()) {
+  return [...entries].sort((a, b) => {
+    const ea = expiringOf(a.reading, CREDIT_WINDOWS_MS[1], now) * 1e6 + (a.reading?.remaining ?? 0);
+    const eb = expiringOf(b.reading, CREDIT_WINDOWS_MS[1], now) * 1e6 + (b.reading?.remaining ?? 0);
+    return eb - ea;
+  });
+}
+
+/**
+ * Which account serves right now.
+ *
+ * Three outcomes the page must be able to tell apart: a pinned account, the
+ * automatic winner, and "nothing usable". A pinned id that no longer exists falls
+ * back to automatic rather than serving nothing — the account may have been
+ * deleted, and refusing to answer would be worse than choosing again.
+ */
+export function activeAccountOf({ accounts, pinned, readings, now = Date.now() }) {
+  const byId = new Map();
+  for (const account of accounts) {
+    byId.set(account.id, { account, reading: readings?.get?.(account.id) ?? readings?.[account.id] });
+  }
+  if (typeof pinned === "string" && pinned !== "" && byId.has(pinned)) {
+    const { account } = byId.get(pinned);
+    return { id: account.id, name: account.accountName ?? String(account.id).slice(0, 8), mode: "pinned" };
+  }
+  const ranked = rankAccounts(
+    [...byId.values()].filter((entry) => entry.reading !== undefined && entry.reading?.error === undefined),
+    now,
+  );
+  const winner = ranked[0];
+  if (winner === undefined) return undefined;
+  return {
+    id: winner.account.id,
+    name: winner.account.accountName ?? String(winner.account.id).slice(0, 8),
+    mode: "auto",
+  };
+}
+
+/**
+ * One account id from a credential, exactly as dsh-connect-trae computes it.
+ *
+ * `edition` + a stable account handle, hashed to 24 hex characters. Kept identical
+ * to the upstream helper so an account imported by either plugin is the same row.
+ */
+export function accountIdOf(credential, createHash) {
+  const stable = `${credential.edition}\u0000${credential.userId || credential.accountName || "unknown"}`;
+  return createHash("sha256").update(stable).digest("hex").slice(0, 24);
+}
+
+/** The provider id that carries one account's requests. */
+export function providerIdOf(accountId, prefix = "trae-cn-") {
+  return `${prefix}${String(accountId).slice(0, 8)}`;
+}

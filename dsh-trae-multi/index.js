@@ -20,6 +20,15 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import z from "@deepseek-ai/schemastery";
 import { resolveDshHome } from "@deepseek-ai/dsh-home-paths";
+// Pure decisions (model classification, credit windows, account ranking) live in
+// ./lib/decisions.js so they can be exercised without starting the Host. The
+// names imported here shadow nothing: index.js keeps its own thin wrappers below.
+import {
+  CREDIT_WINDOWS_MS as SHARED_CREDIT_WINDOWS_MS,
+  activeAccountOf as sharedActiveAccountOf,
+  expiringOf as sharedExpiringOf,
+  modelEconomics as sharedModelEconomics,
+} from "./lib/decisions.js";
 
 export const name = "dsh-trae-multi";
 
@@ -632,46 +641,8 @@ export function apply(ctx, config) {
     return OFFICIAL_MODELS.has(name);
   };
 
-  const modelEconomics = (model) => {
-    const id = String(model?.id ?? "");
-    const name = typeof model?.name === "string" ? model.name : id;
-    const custom = id.startsWith("custom_model");
-    const internal = INTERNAL_MODEL_IDS.has(id);
-    const official = isOfficialModel(model);
-    const source = custom ? "custom" : internal ? "internal" : official ? "official" : "legacy";
-
-    const rate = model?.creditMultiplier;
-    const hasRate = typeof rate === "number" && Number.isFinite(rate);
-    const pick = (branch) => {
-      if (branch === undefined || branch === null || typeof branch !== "object") return undefined;
-      const out = {};
-      if (typeof branch.rate === "number" && Number.isFinite(branch.rate)) out.rate = branch.rate;
-      if (typeof branch.beforeRate === "number" && Number.isFinite(branch.beforeRate)) out.beforeRate = branch.beforeRate;
-      if (typeof branch.discountPercent === "number" && Number.isFinite(branch.discountPercent)) {
-        out.discountPercent = branch.discountPercent;
-      }
-      return Object.keys(out).length === 0 ? undefined : out;
-    };
-    const member = pick(model?.activityDiscount?.member);
-    const current = pick(model?.activityDiscount?.current);
-
-    // A custom model bills its own provider directly and never touches Trae
-    // credits, so it must not be sorted as if its (absent) rate were "cheapest".
-    const tier = custom ? "custom" : member !== undefined ? "member" : "credit";
-    return {
-      source,
-      tier,
-      // `billed` is the one field a user must not misread: false means no Trae
-      // credits are spent, which is a stronger statement than "rate unknown".
-      billed: custom ? false : hasRate,
-      ...(hasRate ? { creditRate: rate } : {}),
-      ...(member === undefined ? {} : { memberRate: member.rate, memberBefore: member.beforeRate, memberDiscountPercent: member.discountPercent }),
-      ...(current === undefined ? {} : { current }),
-      ...(model?.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
-      ...(model?.multimodal === true ? { multimodal: true } : {}),
-      ...(model?.reasoningSupported === true ? { reasoning: true } : {}),
-    };
-  };
+  // Delegates to ./lib/decisions.js — the cost rules are tested there.
+  const modelEconomics = (model) => sharedModelEconomics(model);
 
   const fallbackCatalog = () => {
     try {
@@ -1158,22 +1129,10 @@ export function apply(ctx, config) {
    * `remaining` per pack is `creditsLimit - consumedCredits`; a pack with no limit
    * (the plain "免费" grant) is skipped because it cannot be valued from this data.
    */
-  const CREDIT_WINDOWS_MS = [1 * 86400000, 3 * 86400000];
+  const CREDIT_WINDOWS_MS = SHARED_CREDIT_WINDOWS_MS;
 
-  const expiringOf = (reading, windowMs) => {
-    if (reading?.packs === undefined || !Array.isArray(reading.packs)) return 0;
-    const cutoff = Date.now() + windowMs;
-    let sum = 0;
-    for (const pack of reading.packs) {
-      const end = typeof pack?.endTimeMs === "number" ? pack.endTimeMs : undefined;
-      if (end === undefined || end > cutoff) continue;
-      const limit = typeof pack.limit === "number" ? pack.limit : undefined;
-      if (limit === undefined) continue;
-      const used = typeof pack.consumed === "number" ? pack.consumed : 0;
-      sum += Math.max(0, limit - used);
-    }
-    return Math.round(sum * 100) / 100;
-  };
+  // Delegates to ./lib/decisions.js — the expiry rule is tested there.
+  const expiringOf = (reading, windowMs) => sharedExpiringOf(reading, windowMs);
 
   /** Ranking input for the client: expiring-soon amounts plus total remaining. */
   const creditRanking = () => {
@@ -1198,23 +1157,11 @@ export function apply(ctx, config) {
    * automatic winner (most credits expiring within 3 days, then the biggest
    * balance), and "nothing usable".
    */
-  const activeAccount = () => {
-    const pinned = chosenAccountId();
-    const ranking = creditRanking();
-    const score = (account) => {
-      const info = ranking[account.id] ?? {};
-      return (info.expiring3d ?? 0) * 1e6 + (info.remaining ?? 0);
-    };
-    if (pinned !== "") {
-      const hit = accounts.find((account) => account.id === pinned);
-      if (hit !== undefined) return { id: hit.id, name: hit.accountName ?? hit.id.slice(0, 8), mode: "pinned" };
-    }
-    const ranked = [...accounts].sort((a, b) => score(b) - score(a));
-    const winner = ranked[0];
-    return winner === undefined
-      ? undefined
-      : { id: winner.id, name: winner.accountName ?? winner.id.slice(0, 8), mode: "auto" };
-  };
+  // Delegates to ./lib/decisions.js — the ranking rule is tested there. Note the
+  // inherited behaviour: when every balance is unreadable the answer is
+  // `undefined` rather than "the first account", because billing an account whose
+  // balance nobody could read is the mistake worth avoiding.
+  const activeAccount = () => sharedActiveAccountOf({ accounts, pinned: chosenAccountId(), readings: creditsByAccount });
 
   const mirrorRoot = () => join(home, "trae-multi", "profiles");
 

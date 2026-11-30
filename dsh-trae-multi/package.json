@@ -14,9 +14,13 @@
     "index.js",
     "client.js",
     "cordis.patch.yml",
+    "lib",
     "locale",
     "README.md"
   ],
+  "scripts": {
+    "test": "node ../test/decisions.test.mjs"
+  },
   "peerDependencies": {
     "@deepseek-ai/cordis": "*",
     "@deepseek-ai/schemastery": "*",

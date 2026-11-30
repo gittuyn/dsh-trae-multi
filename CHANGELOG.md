@@ -1,0 +1,135 @@
+# Changelog
+
+Every release, newest first. Versions follow the plugin's own `package.json`; the
+repository tags are `v<version>`.
+
+## v0.11.1 — expiry windows narrowed to 1 day / 3 days
+
+- **Changed:** the credit lookout windows are now **1 day** and **3 days** (they were
+  1 day and 7 days). Credits beyond three days are treated as safe and are not
+  counted, so automatic selection is no longer influenced by a pack expiring months
+  out. The `expiring7d` field is renamed `expiring3d`, and `creditWindows` returns
+  `oneDay` / `threeDays`.
+
+## v0.11.0 — one picker entry, a mirror, and an explicit billing account
+
+- **One picker entry.** `perAccount` now defaults to `false`: the picker carries a
+  single `Trae CN (N)` provider instead of one entry per account. Per-account
+  entries remain available behind `perAccount: true`.
+- **Rotation became failover.** Exactly one account serves at a time; if it fails
+  with an account-level error the next candidate takes the request, so a dead login
+  degrades to "the other account answered".
+- **Expiring credits first.** Automatic selection prefers the account with the most
+  credits expiring within the window, then the largest balance. A pinned account
+  always wins, including while cooling.
+- **The plugin owns its logins.** A client login is copied — `storage.json`
+  verbatim, device identity included — into `$DSH_HOME/trae-multi/profiles/`, and
+  billing reads that copy, so signing in to the client can no longer disturb a live
+  request.
+- **Manual account choice.** A **Billing account** selector on the settings page,
+  persisted in `.trae-multi-account.cn.json`, with `auto` / `pinned` shown on both
+  the page and the composer pill.
+- **Credits expiring soon** are shown per account, split into the two windows.
+- **Fixed:** a stale pin pointing at a deleted account now falls back to automatic
+  instead of leaving the provider unable to choose.
+
+## v0.10.3 — tabbed settings page
+
+- **Changed:** the settings page is split into four tabs — Accounts, Models, Scan,
+  Paths & import — each with a live count, so the page no longer requires scrolling
+  past everything to reach one card.
+- **Fixed:** the scan card reported `2/6`, mixing "found accounts" against
+  "paths probed". Absent probe paths (the macOS/Linux spellings, probed on every
+  platform) are now classified as `absent`, counted separately and struck through;
+  the card reports found/present instead.
+- **Fixed:** `aria-selected` compared the tab object against the active key, so no
+  tab ever announced itself as selected.
+
+## v0.10.2 — account status and reading age in the credit pill
+
+- **Added:** each account row in the credit popover carries a status dot
+  (`ready` / `cooling` / `failed` / `unknown`) and the age of its own reading.
+- **Added:** the footer names the freshest reading as 最近刷新.
+- **Fixed:** a row whose read failed shows the failure rather than a stale balance,
+  because a stale number is indistinguishable from a real one at a glance.
+- **Fixed:** `elapsedLabel` was defined inside the settings component and was
+  unreachable from the pill, which threw at render time.
+- **Fixed:** `row.at ?? row.atMs === undefined ? … : …` parsed as
+  `(row.at ?? (row.atMs === undefined)) ? … : …` and picked the wrong branch.
+
+## v0.10.1 — strict gate, tighter UI
+
+- **Changed:** the credit pill appears only while the session runs on a model this
+  plugin serves. The Host's `modelSelection` projection is authoritative when it
+  names a provider; otherwise the composer's own model-button label is matched
+  against this plugin's model roster.
+- **Changed:** the "open plugin settings" control is a small icon in the panel's
+  corner instead of a full-width button, and the panel is narrower.
+- **Fixed:** a `useProjection` passed from `inject` shadowed the Host's own hook.
+- **Fixed:** the popover portal host was created in an effect, so the render that
+  followed the click had nowhere to portal into and the panel never appeared.
+
+## v0.10.0 — credit readout in the composer
+
+- **Added:** a pill in the composer showing the total credits left across all
+  accounts, with a popover listing each account, a refresh control, and a control
+  that jumps to this plugin's settings page.
+- **Added:** `POST /plugins/dsh-trae-multi/credits`, reading
+  `TraeUsageClient.snapshot()` per account.
+
+## v0.9.0 — refresh on demand, official-only pickers
+
+- **Added:** **Refresh models** and `POST /models/refresh`, which bypasses the
+  in-flight dedupe so pressing it mid-fetch still returns a fresh answer.
+- **Changed:** `refreshIntervalMinutes` defaults to `120` (two hours).
+- **Changed:** `officialModelsOnly` (default `true`) — only the official built-in
+  roster reaches the pickers; `onlyCnModels` is retired.
+- **Fixed:** `refreshCatalog` replaced `status.catalog` wholesale and dropped
+  `nextRefreshAt`, so the schedule was never shown.
+- **Fixed:** the models card reported the size of the on-screen grid as "offered to
+  pickers"; it now counts official rows the user left ticked.
+
+## v0.8.0 — model billing corrected against the vendor docs
+
+- **Changed:** the billing taxonomy now follows the vendor's own documents. There is
+  no "subscription-only" class: every built-in model spends credits, and membership
+  buys discounts, not access. `custom_model_*` rows are third-party models the user
+  wired up and cost no Trae credits at all.
+- **Added:** per-row credits per million tokens, a member-rate tag, and
+  cheapest-first ordering within each group.
+- **Fixed:** `discountPercent` was divided by ten, turning `25` (pay 25%) into a
+  2.5折 claim.
+
+## v0.7.0 — model tiers and credit cost
+
+- **Added:** rows are grouped by what they are (official / legacy / internal /
+  custom), each showing its credit rate, with chips filtering by group.
+
+## v0.6.1 — scan button
+
+- **Added:** **Scan accounts** as the page's primary action, with a report panel
+  classifying each directory as newly added, already known, duplicate, or
+  unreadable with its reason.
+
+## v0.6.0 — the plugin scans the machine itself
+
+- **Changed:** account discovery no longer imports `dsh-connect-trae`'s account
+  file. The plugin scans the local Trae client installations and profile
+  directories, recording each account together with the device identity from the
+  same directory.
+- **Added:** `scanLocalSignins` and `scanRoots`.
+- **Fixed:** two spellings of one directory (`/` from the page, `\` from `join`)
+  were scanned twice and could produce duplicate rows.
+
+## v0.5.0 — settings page rebuilt
+
+- **Added:** KPI tiles, searchable model list with tier chips, inline delete
+  confirmation, one-click "test all accounts", and a status banner for non-ready
+  phases.
+- **Changed:** the page re-reads state every 15 s, but never during an in-flight
+  action and never while the tab is hidden.
+
+## v0.4.1 — first published shape
+
+- One provider per signed-in account plus one rotating provider.
+- Settings page: accounts, models, check-in, login directories, credential import.

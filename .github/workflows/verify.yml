@@ -44,6 +44,22 @@ jobs:
       - name: Check client locale coverage
         run: node .github/check-locales.mjs
 
+  behaviour:
+    name: Behaviour of the billing decisions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # lib/decisions.js is pure: no filesystem, no network, no clock reading
+      # except where a timestamp is passed in. That is what makes the rules that
+      # choose which account spends real credits testable without the Host.
+      - name: Run the decisions tests
+        run: node test/decisions.test.mjs
+
   secrets:
     name: No credentials committed
     runs-on: ubuntu-latest
