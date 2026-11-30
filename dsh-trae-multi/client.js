@@ -15,6 +15,10 @@ window.__ModuleLoader__.load({
     const zh = {
       "nav.section": "Trae CN 多账号",
       "composer.credits": "积分",
+      "composer.activeAccount": "当前使用",
+      "composer.activeAuto": "自动选择",
+      "composer.activePinned": "手动指定",
+      "composer.activeUnknown": "未确定",
       "composer.state.ready": "可用",
       "composer.state.cooling": "冷却中",
       "composer.state.failed": "异常",
@@ -213,6 +217,10 @@ window.__ModuleLoader__.load({
     const en = {
       "nav.section": "Trae CN multi-account",
       "composer.credits": "credits",
+      "composer.activeAccount": "in use",
+      "composer.activeAuto": "auto",
+      "composer.activePinned": "pinned",
+      "composer.activeUnknown": "unknown",
       "composer.state.ready": "ready",
       "composer.state.cooling": "cooling",
       "composer.state.failed": "error",
@@ -2051,6 +2059,7 @@ window.__ModuleLoader__.load({
       }, undefined);
       const showNumber = readable.length > 0;
       const display = showNumber ? remaining.toFixed(remaining >= 100 ? 0 : 1) : null;
+      const activeAccount = snapshot?.activeAccount;
 
       const pill = h(
         "button",
@@ -2105,6 +2114,9 @@ window.__ModuleLoader__.load({
             { className: "dtm-cred-name", title: `${row.provider ?? ""}${row.lastFailure === undefined ? "" : ` — ${row.lastFailure}`}` },
             h("i", { className: `dtm-cred-dot dtm-cred-dot-${stateTone}`, title: t(`composer.state.${state}`) }),
             h("span", { className: "dtm-cred-name-text" }, row.name ?? String(row.accountId).slice(0, 8)),
+            row.active === true
+              ? h("span", { className: "dtm-cred-active", title: t("composer.activeAccount") }, t("composer.activeAccount"))
+              : null,
           ),
           h(
             "span",
@@ -2191,6 +2203,23 @@ window.__ModuleLoader__.load({
               failed === 0 ? null : h("span", { className: "dtm-cred-warn" }, `${failed} × ${t("composer.unavailable")}`),
             )
           : h("p", { className: "dtm-note dtm-cred-empty" }, t("composer.noReading")),
+        activeAccount === undefined || activeAccount === null
+          ? null
+          : h(
+              "div",
+              { className: "dtm-cred-active-line" },
+              h("span", null, t("composer.activeAccount")),
+              h("b", null, activeAccount.name ?? String(activeAccount.id).slice(0, 8)),
+              h(
+                "span",
+                { className: "dtm-cred-mode" },
+                activeAccount.mode === "pinned"
+                  ? t("composer.activePinned")
+                  : activeAccount.mode === "auto"
+                    ? t("composer.activeAuto")
+                    : t("composer.activeUnknown"),
+              ),
+            ),
         showNumber
           ? h(
               "div",
