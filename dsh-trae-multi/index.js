@@ -109,6 +109,18 @@ export const Config = z.object({
     .number()
     .default(30)
     .description("How often a check-in round looks for accounts that still need today's claim."),
+  thinkingEfforts: z
+    .dict(z.string())
+    .default({})
+    .description("Saved reasoning-effort level per model id; leave a model out to follow its Trae default."),
+  contextBudgets: z
+    .dict(z.number().step(1).min(1))
+    .default({})
+    .description("Saved context window (tokens) per model id, chosen from the windows Trae publishes."),
+  imageModelIds: z
+    .array(z.string())
+    .default([])
+    .description("Model ids explicitly enabled for image input; Trae-declared multimodal models stay enabled automatically."),
 });
 
 const PROVIDER_PREFIX = "trae-cn-";
@@ -329,7 +341,19 @@ class RotatingClient {
 
 function catalogSignature(models) {
   return models
-    .map((model) => JSON.stringify([model.id, model.name, model.contextWindow ?? null, model.maxTokens ?? null]))
+    .map((model) =>
+      JSON.stringify([
+        model.id,
+        model.name,
+        model.contextWindow ?? null,
+        model.maxContextWindow ?? null,
+        model.maxTokens ?? null,
+        model.reasoning ?? null,
+        model.reasoningEfforts ?? null,
+        model.input ?? null,
+        model.multimodal ?? null,
+      ]),
+    )
     .join("\n");
 }
 
@@ -392,6 +416,38 @@ export function apply(ctx, config) {
   let modelSelection;
   /** The discovered catalog before the selection is applied. */
   let fullModels = [];
+  const modelCatalogPath = join(home, `.trae-multi-catalog.${REGION}.json`);
+  const loadModelCatalog = () => {
+    try {
+      const parsed = JSON.parse(readFileSync(modelCatalogPath, "utf8"));
+      if (!Array.isArray(parsed?.models)) return;
+      const rows = parsed.models.filter((model) =>
+        model !== null && typeof model === "object" && typeof model.id === "string" && model.id !== "" &&
+        typeof model.name === "string" && model.name !== "",
+      );
+      fullModels = trae.sanitizeCatalog(rows);
+      if (fullModels.length > 0) {
+        wire = trae.wireTargetsOf(fullModels);
+        status.catalog = {
+          ...status.catalog,
+          discovered: fullModels.length,
+          refreshedAt: typeof parsed.refreshedAt === "string" ? parsed.refreshedAt : undefined,
+          metadataSource: "saved-catalog",
+        };
+        trace(`restored ${fullModels.length} model metadata row(s) from the saved catalog`);
+      }
+    } catch {
+      /* first run, or a damaged cache: refresh from Trae */
+    }
+  };
+  const saveModelCatalog = () => {
+    try {
+      const body = { version: 1, refreshedAt: status.catalog?.refreshedAt ?? new Date().toISOString(), models: fullModels };
+      writeFileSync(modelCatalogPath, `${JSON.stringify(body, null, 2)}\n`, "utf8");
+    } catch (error) {
+      trace(`cannot persist the model catalog (${error?.message})`);
+    }
+  };
   let refreshing;
   let lastAccountsKey = "";
   /** accountId -> the device identity its refresh token was minted on. */
@@ -510,6 +566,62 @@ export function apply(ctx, config) {
     } catch (error) {
       trace(`cannot persist the model selection (${error?.message})`);
     }
+  };
+
+  // ---- per-model effort and context preferences -------------------------
+  // These are user choices, not catalog data. Keeping them in a dedicated file
+  // (like the model selection) avoids rewriting cordis.patch.yml from a plugin,
+  // while the Config fields remain useful for declarative defaults.
+  const preferencesPath = join(home, `.trae-multi-preferences.${REGION}.json`);
+  let thinkingEfforts = { ...(config.thinkingEfforts ?? {}) };
+  let contextBudgets = { ...(config.contextBudgets ?? {}) };
+  let imageModelIds = new Set(Array.isArray(config.imageModelIds) ? config.imageModelIds : []);
+
+  const loadModelPreferences = () => {
+    try {
+      const parsed = JSON.parse(readFileSync(preferencesPath, "utf8"));
+      if (parsed !== null && typeof parsed === "object") {
+        if (parsed.thinkingEfforts !== null && typeof parsed.thinkingEfforts === "object") {
+          thinkingEfforts = Object.fromEntries(
+            Object.entries(parsed.thinkingEfforts).filter(
+              ([id, effort]) => typeof id === "string" && id !== "" && typeof effort === "string" && effort !== "",
+            ),
+          );
+        }
+        if (parsed.contextBudgets !== null && typeof parsed.contextBudgets === "object") {
+          contextBudgets = Object.fromEntries(
+            Object.entries(parsed.contextBudgets).filter(
+              ([id, budget]) => typeof id === "string" && id !== "" && Number.isSafeInteger(budget) && budget > 0,
+            ),
+          );
+        }
+        if (Array.isArray(parsed.imageModelIds)) {
+          imageModelIds = new Set(parsed.imageModelIds.filter((id) => typeof id === "string" && id !== ""));
+        }
+      }
+      trace(
+        `restored the model preferences (${Object.keys(thinkingEfforts).length} efforts, ${Object.keys(contextBudgets).length} context budgets)`,
+      );
+    } catch {
+      /* first run, or an unreadable file: declarative Config values stay in force */
+    }
+  };
+
+  const saveModelPreferences = () => {
+    try {
+      const body = { thinkingEfforts, contextBudgets, imageModelIds: [...imageModelIds].sort() };
+      writeFileSync(preferencesPath, `${JSON.stringify(body, null, 2)}\n`, "utf8");
+      trace("saved the model preferences");
+    } catch (error) {
+      trace(`cannot persist the model preferences (${error?.message})`);
+    }
+  };
+
+  /** The context window actually advertised to DSH for one catalog row. */
+  const servedContextOf = (model) => {
+    const budget = contextBudgets[model.id];
+    if (Number.isSafeInteger(budget) && trae.contextBudgetOptions(model).includes(budget)) return budget;
+    return trae.servedContextWindow(model);
   };
 
   /**
@@ -655,7 +767,7 @@ export function apply(ctx, config) {
    */
   const applyCatalog = () => {
     if (catalog === undefined) return false;
-    const visible = visibleModels();
+    const visible = adapterCatalog.current();
     const signature = `${modelSelection === undefined ? "*" : modelSelection.join(",")}\n${catalogSignature(visible)}`;
     if (signature === catalogSignatureValue) return false;
     catalogSignatureValue = signature;
@@ -665,8 +777,22 @@ export function apply(ctx, config) {
     return true;
   };
 
-  /** What createTraeAdapter sees: the filtered models, never the raw catalog. */
-  const adapterCatalog = { current: () => visibleModels() };
+  /** What createTraeAdapter sees: filtered models with the user's context/image choices. */
+  const adapterCatalog = {
+    current: () =>
+      trae.applyImageSelection(visibleModels(), imageModelIds).map((model) => {
+        const selectedEffort = thinkingEfforts[model.id];
+        const supported = model.reasoning?.supported ?? [];
+        const effectiveDefaultEffort = supported.includes(selectedEffort) ? selectedEffort : model.reasoning?.defaultEffort;
+        return {
+          ...model,
+          contextWindow: servedContextOf(model),
+          ...(model.reasoning === undefined
+            ? {}
+            : { reasoning: { ...model.reasoning, ...(effectiveDefaultEffort === undefined ? {} : { defaultEffort: effectiveDefaultEffort }) } }),
+        };
+      }),
+  };
 
   // ---- daily check-in ----------------------------------------------------
 
@@ -1323,24 +1449,48 @@ export function apply(ctx, config) {
       const failures = [];
       for (const account of accounts) {
         const short = account.id.slice(0, 8);
+        const credential = () => store.resolveCredentialOf(account.id);
         const client = new trae.TraeSoloUpstreamClient({
-          credential: () => store.resolveCredentialOf(account.id),
+          credential,
           identity: () => identityFor(account.id),
           log: (message, detail) => trace(`[${short}] ${message} ${detail === undefined ? "" : JSON.stringify(detail)}`),
         });
-        let rows;
-        try {
-          rows = await client.fetchModels(signal);
-        } catch (error) {
-          failures.push(`${short}: ${error?.message}`);
+        const remoteCatalog = new trae.TraeSoloRemoteCatalogClient({
+          credential,
+          log: (message, detail) => trace(`[${short}] ${message} ${detail === undefined ? "" : JSON.stringify(detail)}`),
+        });
+        const [remoteResult, wireResult] = await Promise.allSettled([
+          remoteCatalog.fetchModels(signal),
+          client.fetchModels(signal),
+        ]);
+        if (wireResult.status === "rejected") {
+          failures.push(`${short}: ${wireResult.reason?.message ?? String(wireResult.reason)}`);
           continue;
         }
+        const rows = wireResult.value;
         if (!Array.isArray(rows) || rows.length === 0) {
           failures.push(`${short}: empty directory`);
           continue;
         }
-        const withWire = rows.map((row) => ({ ...row, wireFunction: row.wireFunction ?? row.function }));
-        const callable = trae.withChatCallableFunctions(withWire, chatFunctions);
+        let metadataError;
+        let merged;
+        if (remoteResult.status === "fulfilled" && Array.isArray(remoteResult.value) && remoteResult.value.length > 0) {
+          try {
+            merged = trae.mergeTraeModelSources(remoteResult.value, rows, { allowTenantConfigured: false });
+          } catch (error) {
+            metadataError = error?.message ?? String(error);
+          }
+        } else {
+          metadataError = remoteResult.status === "rejected"
+            ? remoteResult.reason?.message ?? String(remoteResult.reason)
+            : "remote model directory was empty";
+        }
+        const metadataSource = merged === undefined ? "wire-fallback" : "remote+wire";
+        if (merged === undefined) {
+          trace(`[${short}] remote model metadata unavailable; using the wire catalogue (${metadataError})`);
+          merged = rows.map((row) => ({ ...row, wireFunction: row.wireFunction ?? row.function, wireMetadata: row }));
+        }
+        const callable = trae.withChatCallableFunctions(merged, chatFunctions);
         const ordered = trae.orderTraeModels(callable, REGION);
         const visible = trae.sanitizeCatalog(ordered);
         if (visible.length === 0) {
@@ -1359,8 +1509,11 @@ export function apply(ctx, config) {
           models: visibleModels().length,
           discovered: visible.length,
           viaAccount: short,
+          metadataSource,
+          ...(metadataError === undefined ? { metadataError: undefined } : { metadataError: String(metadataError).slice(0, 300) }),
           refreshedAt: new Date().toISOString(),
         };
+        saveModelCatalog();
         if (applyCatalog()) trace(`catalog refreshed with ${visibleModels().length}/${visible.length} model(s) via ${short}`);
         if (failures.length > 0) trace(`catalog discovery skipped unusable accounts: ${failures.join("; ")}`);
         persist();
@@ -1599,7 +1752,7 @@ export function apply(ctx, config) {
         displayName,
         secret: shim.tokenOf(route.label),
         resolveAttachments,
-        defaultEfforts: () => ({}),
+        defaultEfforts: () => thinkingEfforts,
       });
       try {
         const handle = ctx.llm.registerAdapter([route.label], built.adapter);
@@ -1892,16 +2045,33 @@ export function apply(ctx, config) {
       nextRefreshAt: status.catalog?.nextRefreshAt,
       intervalMinutes: config.refreshIntervalMinutes ?? 120,
       officialOnly: config.officialModelsOnly !== false,
-
+      metadataSource: status.catalog?.metadataSource,
+      metadataError: status.catalog?.metadataError,
+      metadataFile: modelCatalogPath,
     },
     models: {
       selection: modelSelection === undefined ? null : modelSelection,
-      all: (fullModels.length > 0 ? fullModels : fallbackCatalog()).map((model) => ({
-        id: model.id,
-        name: model.name,
-        enabled: modelSelection === undefined || modelSelection.includes(model.id),
-        ...modelEconomics(model),
-      })),
+      thinkingEfforts: { ...thinkingEfforts },
+      contextBudgets: { ...contextBudgets },
+      imageModelIds: [...imageModelIds],
+      all: (fullModels.length > 0 ? fullModels : fallbackCatalog()).map((model) => {
+        const imageEnabled = model.multimodal === true || imageModelIds.has(model.id);
+        return {
+          ...model,
+          id: model.id,
+          name: model.name,
+          enabled: modelSelection === undefined || modelSelection.includes(model.id),
+          ...modelEconomics(model),
+          effortOptions: model.reasoningEfforts ?? trae.wireEffortsOf(model.reasoning?.supported ?? []),
+          upstreamDefaultEffort: model.reasoning?.defaultEffort,
+          contextOptions: trae.contextBudgetOptions(model),
+          contextWindow: servedContextOf(model),
+          imageEnabled,
+          imageSupportedByTrae: model.multimodal === true,
+          inputModalities: imageEnabled ? ["text", "image"] : ["text"],
+          ...(model.maxContextWindow === undefined ? {} : { maxContextWindow: model.maxContextWindow }),
+        };
+      }),
     },
     checkin: {
       enabled: config.autoCheckin !== false,
@@ -2212,12 +2382,96 @@ export function apply(ctx, config) {
           }
           saveModelSelection();
           applyCatalog();
+          // Emitting after the catalogue changed is what makes the composer
+          // picker re-read each model's new default effort.
+          for (const entry of adapters) ctx.emit("llm/models-updated", entry.provider);
           persist();
           trace(
             `model selection: ${
               modelSelection === undefined ? "not chosen (all offered)" : `${modelSelection.length} enabled`
             }`,
           );
+          sendJson(res, 200, { state: stateSnapshot() });
+        }),
+      },
+      {
+        kind: "exact",
+        path: `${base}/models/preferences`,
+        handler: guard(async (req, res) => {
+          if (req.method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+          const body = await readJsonBody(req);
+          const patch = body?.thinkingEfforts;
+          const budgets = body?.contextBudgets;
+          const imageIds = body?.imageModelIds;
+          if (patch !== undefined && (patch === null || typeof patch !== "object" || Array.isArray(patch))) {
+            return sendJson(res, 400, { error: "thinkingEfforts must be an object" });
+          }
+          if (budgets !== undefined && (budgets === null || typeof budgets !== "object" || Array.isArray(budgets))) {
+            return sendJson(res, 400, { error: "contextBudgets must be an object" });
+          }
+          if (imageIds !== undefined && !Array.isArray(imageIds)) {
+            return sendJson(res, 400, { error: "imageModelIds must be a list of model ids" });
+          }
+          const allowedIds = new Set(
+            (fullModels.length > 0 ? fullModels : fallbackCatalog()).map((model) => model.id),
+          );
+          const modelRows = fullModels.length > 0 ? fullModels : fallbackCatalog();
+          const modelById = new Map(modelRows.map((model) => [model.id, model]));
+          const nextThinkingEfforts = { ...thinkingEfforts };
+          const nextContextBudgets = { ...contextBudgets };
+          const nextImageModelIds = imageIds === undefined ? new Set(imageModelIds) : new Set(imageIds);
+          if (imageIds !== undefined) {
+            for (const id of imageIds) {
+              if (typeof id !== "string" || id === "" || !allowedIds.has(id)) {
+                return sendJson(res, 400, { error: "imageModelIds must contain only known model ids" });
+              }
+            }
+          }
+          if (patch !== undefined) {
+            for (const [id, effort] of Object.entries(patch)) {
+              if (!allowedIds.has(id)) return sendJson(res, 400, { error: `unknown model id: ${id}` });
+              if (effort === null) {
+                delete nextThinkingEfforts[id];
+              } else if (
+                typeof effort === "string" &&
+                trae.TRAE_REASONING_EFFORTS.includes(effort)
+              ) {
+                const model = modelById.get(id);
+                if (
+                  model === undefined ||
+                  (model.reasoning?.supported?.includes(effort) !== true && model.reasoningEfforts?.[effort] === undefined)
+                ) {
+                  return sendJson(res, 400, { error: `unsupported reasoning effort ${effort} for ${id}` });
+                }
+                nextThinkingEfforts[id] = effort;
+              } else {
+                return sendJson(res, 400, { error: `invalid reasoning effort for ${id}` });
+              }
+            }
+          }
+          if (budgets !== undefined) {
+            for (const [id, budget] of Object.entries(budgets)) {
+              if (!allowedIds.has(id)) return sendJson(res, 400, { error: `unknown model id: ${id}` });
+              if (budget === null) {
+                delete nextContextBudgets[id];
+              } else if (Number.isSafeInteger(budget)) {
+                const model = modelById.get(id);
+                if (model === undefined || !trae.contextBudgetOptions(model).includes(budget)) {
+                  return sendJson(res, 400, { error: `unsupported context budget ${budget} for ${id}` });
+                }
+                nextContextBudgets[id] = budget;
+              } else {
+                return sendJson(res, 400, { error: `invalid context budget for ${id}` });
+              }
+            }
+          }
+          thinkingEfforts = nextThinkingEfforts;
+          contextBudgets = nextContextBudgets;
+          imageModelIds = nextImageModelIds;
+          saveModelPreferences();
+          applyCatalog();
+          for (const entry of adapters) ctx.emit("llm/models-updated", entry.provider);
+          persist();
           sendJson(res, 200, { state: stateSnapshot() });
         }),
       },
@@ -2359,10 +2613,10 @@ export function apply(ctx, config) {
       disposeDiscovery = ctx.llm.registerModelDiscovery(settingsNs, async (request) => {
         const provider = request?.provider ?? "";
         if (!isOurProvider(provider)) return [];
-        return visibleModels().map((model) => ({
+        return adapterCatalog.current().map((model) => ({
           id: model.id,
           name: model.name,
-          contextWindow: trae.servedContextWindow(model),
+          contextWindow: model.contextWindow,
           ...(model.maxTokens === undefined ? {} : { maxTokens: model.maxTokens }),
           inputModalities: trae.traeInputModalities(model),
         }));
@@ -2375,8 +2629,11 @@ export function apply(ctx, config) {
     loadProfileDirs();
     loadIdentities();
     loadAccountChoice();
+    loadModelPreferences();
     loadModelSelection();
+    loadModelCatalog();
     loadCheckinState();
+    applyCatalog();
 
     // `ctx.get("webServer")` may be undefined while the boot is still composing the
     // browser carrier: on a cold start this plugin's async startup can finish before

@@ -605,20 +605,26 @@ function mergeTraeModelSources(remote, wire, options = {}) {
 		const creditMultiplier = wireModel?.creditMultiplier ?? model.creditMultiplier;
 		const wireFunction = wireModel?.function ?? model.function;
 		const activityDiscount = wireModel?.activityDiscount ?? model.activityDiscount;
+		const contextWindow = model.contextWindow ?? wireModel?.contextWindow;
+		const maxContextWindow = model.maxContextWindow ?? wireModel?.maxContextWindow;
+		const reasoning = model.reasoning ?? wireModel?.reasoning;
+		const multimodal = model.multimodal ?? wireModel?.multimodal;
 		result.push({
 			id: model.id,
 			name: model.name,
-			...model.contextWindow === void 0 ? {} : { contextWindow: servedContextWindow(model) },
-			...model.maxContextWindow === void 0 ? {} : { maxContextWindow: model.maxContextWindow },
+			...contextWindow === void 0 ? {} : { contextWindow: servedContextWindow({ ...model, contextWindow }) },
+			...maxContextWindow === void 0 ? {} : { maxContextWindow },
 			...creditMultiplier === void 0 ? {} : { creditMultiplier },
 			...activityDiscount === void 0 ? {} : { activityDiscount },
 			input: ["text"],
 			...wireModel?.maxTokens === void 0 ? {} : { maxTokens: wireModel.maxTokens },
-			...model.multimodal === void 0 ? {} : { multimodal: model.multimodal },
-			reasoningSupported: model.reasoningSupported,
-			...model.reasoning === void 0 ? {} : {
-				reasoning: model.reasoning,
-				reasoningEfforts: wireEffortsOf(model.reasoning.supported)
+			...multimodal === void 0 ? {} : { multimodal },
+			remoteMetadata: model.remoteMetadata ?? model,
+			...(wireModel === void 0 ? {} : { wireMetadata: wireModel }),
+			reasoningSupported: model.reasoningSupported === true || wireModel?.reasoning !== void 0,
+			...reasoning === void 0 ? {} : {
+				reasoning,
+				reasoningEfforts: wireEffortsOf(reasoning.supported)
 			},
 			...wireModel !== void 0 && wireModel.id !== "" && wireModel.id !== model.id ? { wireConfigName: wireModel.id } : {},
 			...wireFunction === void 0 ? {} : { wireFunction }
@@ -1386,9 +1392,17 @@ const TRAE_REASONING_EFFORTS = [
 function parseReasoningCapability(value) {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return void 0;
 	const record = value;
-	const supported = (Array.isArray(record["reasoning_effort_options"]) ? record["reasoning_effort_options"] : []).filter((item) => typeof item === "string" && TRAE_REASONING_EFFORTS.includes(item));
-	const rawDefault = record["default_reasoning_effort"];
-	const defaultEffort = typeof rawDefault === "string" && supported.includes(rawDefault) ? rawDefault : void 0;
+	const direct = (Array.isArray(record["reasoning_effort_options"]) ? record["reasoning_effort_options"] : []).filter((item) => typeof item === "string" && TRAE_REASONING_EFFORTS.includes(item));
+	const effortConfig = typeof record["reasoning_effort_config"] === "object" && record["reasoning_effort_config"] !== null && !Array.isArray(record["reasoning_effort_config"]) ? record["reasoning_effort_config"] : {};
+	const configured = Array.isArray(effortConfig["options"]) ? effortConfig["options"].flatMap((option) => {
+		if (typeof option !== "string") return [];
+		const mapped = EFFORT_MAP[option];
+		return mapped === void 0 || !TRAE_REASONING_EFFORTS.includes(mapped) ? [] : [mapped];
+	}) : [];
+	const supported = [...new Set([...direct, ...configured])];
+	const rawDirectDefault = record["default_reasoning_effort"];
+	const rawConfiguredDefault = typeof effortConfig["default_level"] === "string" ? EFFORT_MAP[effortConfig["default_level"]] : void 0;
+	const defaultEffort = typeof rawDirectDefault === "string" && supported.includes(rawDirectDefault) ? rawDirectDefault : typeof rawConfiguredDefault === "string" && supported.includes(rawConfiguredDefault) ? rawConfiguredDefault : void 0;
 	if (supported.length === 0 && defaultEffort === void 0) return void 0;
 	return {
 		supported,
@@ -6424,6 +6438,7 @@ var TraeSoloUpstreamClient = class {
 			const devTokens = finitePositive$1(contextTokens["dev"]);
 			const contextWindow = promptMaxTokens ?? devTokens;
 			const maxTokens = finitePositive$1(detail["max_tokens"]);
+			const maxContextWindow = config["max_mode"] === true ? finitePositive$1(contextTokens["max"]) : void 0;
 			const reasoning = parseReasoningCapability({
 				...config,
 				...detail
@@ -6441,6 +6456,7 @@ var TraeSoloUpstreamClient = class {
 				id,
 				name: rawName !== "" && rawName !== "-" ? rawName : id,
 				...contextWindow === void 0 ? {} : { contextWindow },
+				...maxContextWindow === void 0 ? {} : { maxContextWindow },
 				...maxTokens === void 0 ? {} : { maxTokens },
 				...reasoning === void 0 ? {} : { reasoning },
 				...creditMultiplier === void 0 ? {} : { creditMultiplier },
@@ -7658,6 +7674,7 @@ function parseTraeRemoteModel(value, groupFunction) {
 	return {
 		id: raw.name,
 		name: typeof raw.display_name === "string" && raw.display_name !== "" ? raw.display_name : raw.name,
+		remoteMetadata: raw,
 		multimodal: raw.multimodal === true,
 		...dev === void 0 ? {} : { contextWindow: dev },
 		...max === void 0 ? {} : { maxContextWindow: max },
@@ -13926,4 +13943,4 @@ function apply(ctx, config) {
 }
 //#endregion
 
-export { TraeCatalog, fallbackModelsFor, TraeCredentialStore, refreshTraeCredential, TraeUsageClient, TraeSoloUpstreamClient, TraeSoloBridge, createTraeAdapter, createTraeShim, resolveTraeIdentity, parseTraeStorageDocument, normalizeTraeCredential, regionOfCredential, regionOfEdition, regionOfHost, servedContextWindow, traeInputModalities, TRAE_CHANNEL_PRIORITY, withChatCallableFunctions, orderTraeModels, sanitizeCatalog, wireTargetsOf };
+export { TraeCatalog, fallbackModelsFor, TraeCredentialStore, refreshTraeCredential, TraeUsageClient, TraeSoloUpstreamClient, TraeSoloBridge, createTraeAdapter, createTraeShim, resolveTraeIdentity, parseTraeStorageDocument, normalizeTraeCredential, regionOfCredential, regionOfEdition, regionOfHost, servedContextWindow, traeInputModalities, TRAE_CHANNEL_PRIORITY, withChatCallableFunctions, orderTraeModels, sanitizeCatalog, wireTargetsOf, wireEffortsOf, TRAE_REASONING_EFFORTS, TRAE_FALLBACK_EFFORT, defaultEffortFor, TRAE_CONTEXT_BUDGET_MID, contextBudgetOptions, applyContextBudgets, TraeSoloRemoteCatalogClient, parseTraeRemoteModel, mergeTraeModelSources, applyImageSelection, traeModelAcceptsImage, discoveredCatalog, deriveCatalog, applyReasoningEffort, TRAE_REMOTE_DIRECTORY_FUNCTIONS };

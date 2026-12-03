@@ -28,6 +28,8 @@ what the upstream said.
 | `scanLocalSignins` | `true` | scan this machine's Trae clients for signed-in accounts |
 | `scanRoots` | `[]` | extra directories whose subdirectories each hold a Trae profile |
 | `officialModelsOnly` | `true` | offer only the official built-in roster in the pickers |
+| `thinkingEfforts` | `{}` | seeded defaults for per-model reasoning levels; live choices persist in `.trae-multi-preferences.cn.json` |
+| `contextBudgets` | `{}` | seeded defaults for per-model context windows; live choices persist in `.trae-multi-preferences.cn.json` |
 | `onlyCnModels` | `true` | deprecated, superseded by `officialModelsOnly` |
 | `profileDirs` | `[]` | extra Trae user-data directories to read logins from (see below) |
 | `preferredAccountId` | `""` | account to bill when none is pinned (empty = most expiring credits first) |
@@ -139,7 +141,9 @@ Top to bottom, so the answer to "is this working right now" comes first:
 3. **模型** — a search box, an "only ticked" switch and a live counter above the
    checkbox grid, so 89 models stay navigable. Ticking edits a draft; **保存选择**
    writes it, and it stays disabled while nothing changed. **恢复默认** clears the
-   filter (every model offered again).
+   filter (every model offered again). Rows that advertise it also show a reasoning
+   level selector and a context-window selector; **保存模型选项** persists both, and
+   an empty choice follows Trae's own default.
 4. **每日签到** — one row per account with outcome, credits, timestamp and the
    upstream message, plus a **签到** button per row and **全部签到** at the top.
 5. **账号扫描** — how many directories were scanned, which login each one resolved

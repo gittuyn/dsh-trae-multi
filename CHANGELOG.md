@@ -5,6 +5,11 @@ repository tags are `v<version>`.
 
 ## Unreleased
 
+- **Model options:** per-model reasoning-effort and context-window selectors on the
+  Models tab. Choices are validated against capabilities advertised by Trae's own
+  model API, persisted in `.trae-multi-preferences.cn.json`, and sent through the
+  adapter on later chat calls. Officially published levels use Trae's wire names
+  (`low → light`, `xhigh → extra_high`, etc.).
 - **Standalone:** the Trae protocol implementation is now vendored as
   `lib/trae-protocol.js` (pinned to `dsh-connect-trae@4.19.3`, MIT, licence text in
   `lib/TRAE-PROTOCOL-LICENSE.txt`). No other plugin is required; the plugin no

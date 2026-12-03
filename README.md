@@ -30,6 +30,9 @@ settings:       Accounts · Models · Scan · Paths & import
 - **Only Trae CN's own models reach the pickers.** Custom third-party models,
   internal helpers and retired built-ins are listed on the settings page but not
   offered for a conversation.
+- **Official model options.** The Models tab lists the reasoning levels and context
+  windows Trae advertises for each model; a chosen level is sent with later requests
+  using Trae's own wire names.
 - **Honest account discovery.** Every scanned directory is classified — found,
   duplicate, unreadable, or simply absent on this platform — with its reason shown.
 - **Daily check-in** per account, reporting what the upstream actually said.

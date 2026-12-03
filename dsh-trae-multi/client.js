@@ -187,6 +187,18 @@ window.__ModuleLoader__.load({
       "msg.modelsSaved": "模型选择已保存",
       "msg.modelsReset": "已恢复默认（全部提供）",
       "msg.noModelMatch": "没有匹配的模型",
+      "label.reasoning": "推理强度",
+      "label.context": "上下文长度",
+      "label.contextWindow": "窗口",
+      "label.maxContext": "最大",
+      "label.imageInput": "图片输入",
+      "label.imageSupported": "上游支持图片",
+      "label.imageHint": "启用图片输入；Trae 已标记支持的模型会自动启用",
+      "label.defaultChoice": "官方默认",
+      "label.savePrefs": "保存模型选项",
+      "msg.prefsSaved": "推理强度、上下文与图片选项已保存",
+      "label.prefsHint":
+        "推理强度与上下文档位来自 Trae 官方模型目录；推理强度会成为模型选择器里的默认值，也可在对话模型菜单里临时切换。图片输入可按模型启用，Trae 明确支持图片的模型会自动开启。",
       "label.checkin": "每日签到",
       "label.checkinHint":
         "每个账号用自己登录设备的标识去领当天的签到积分。已领过、活动未开启、上游拒绝都会分别说明，不会静默跳过；9074 表示上游繁忙，会自动重试两轮并在下一轮继续。",
@@ -388,6 +400,18 @@ window.__ModuleLoader__.load({
       "msg.modelsSaved": "Model selection saved",
       "msg.modelsReset": "Reset to default (everything offered)",
       "msg.noModelMatch": "No model matches",
+      "label.reasoning": "Reasoning effort",
+      "label.context": "Context length",
+      "label.contextWindow": "Window",
+      "label.maxContext": "Max",
+      "label.imageInput": "Image input",
+      "label.imageSupported": "Image supported upstream",
+      "label.imageHint": "Enable image input; models marked multimodal by Trae are enabled automatically",
+      "label.defaultChoice": "Official default",
+      "label.savePrefs": "Save model options",
+      "msg.prefsSaved": "Reasoning, context and image options saved",
+      "label.prefsHint":
+        "Reasoning and context tiers come from Trae's catalogue. Effort is the model picker default and can still be overridden per chat; image input can be opted into per model, while Trae-declared multimodal models stay enabled.",
       "label.checkin": "Daily check-in",
       "label.checkinHint":
         "Each account claims today's check-in credits with the device id its own login registered. Already claimed, activity closed and upstream refusal are reported separately rather than skipped silently; 9074 means upstream back-pressure, retried twice and again on the next round.",
@@ -544,6 +568,8 @@ window.__ModuleLoader__.load({
 .dtm-tag-sub{border-color:var(--dsw-alias-state-success-primary);color:var(--dsw-alias-state-success-primary)}
 .dtm-tag-quiet{border-color:transparent;background:var(--dsw-alias-bg-layer-2)}
 .dtm-check-id{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;color:var(--dsw-alias-label-secondary);opacity:.7;flex:none;margin-top:2px;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dtm-pref{display:flex;align-items:center;gap:4px;font-size:10px;line-height:16px;color:var(--dsw-alias-label-secondary)}
+.dtm-pref select{font:inherit;max-width:94px;padding:0 3px;border-radius:5px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary)}
 .dtm-checkin{display:flex;flex-direction:column;gap:0}
 .dtm-checkin-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;line-height:18px;padding:7px 0;border-bottom:1px solid var(--dsw-alias-border-l1)}
 .dtm-checkin-row:last-child{border-bottom:none}
@@ -663,6 +689,9 @@ window.__ModuleLoader__.load({
       const [pasted, setPasted] = React.useState("");
       const [profileDraft, setProfileDraft] = React.useState("");
       const [modelDraft, setModelDraft] = React.useState(null);
+      const [effortDraft, setEffortDraft] = React.useState(null);
+      const [contextDraft, setContextDraft] = React.useState(null);
+      const [imageDraft, setImageDraft] = React.useState(null);
       const [modelQuery, setModelQuery] = React.useState("");
       const [onlyEnabled, setOnlyEnabled] = React.useState(false);
       const [tierFilter, setTierFilter] = React.useState("all");
@@ -915,6 +944,13 @@ window.__ModuleLoader__.load({
       // null = never chosen (everything offered); a list = exactly those; [] = none.
       const ticked = modelDraft ?? (selection === null ? allModels.map((model) => model.id) : selection);
       const tickedSet = new Set(ticked);
+      const imageSelected = new Set(imageDraft ?? state?.models?.imageModelIds ?? []);
+      const toggleImageModel = (id, checked) => {
+        const next = new Set(imageDraft ?? state?.models?.imageModelIds ?? []);
+        if (checked) next.add(id);
+        else next.delete(id);
+        setImageDraft([...next]);
+      };
 
       const toggleModel = (id) => {
         const next = new Set(tickedSet);
@@ -944,6 +980,23 @@ window.__ModuleLoader__.load({
           if (result?.state) setState(result.state);
           setModelDraft(null);
           return { tone: "ok", text: t("msg.modelsReset") };
+        });
+
+      const onSavePreferences = () =>
+        run("models:preferences", async () => {
+          const result = await request("/models/preferences", {
+            method: "POST",
+            body: JSON.stringify({
+              thinkingEfforts: effortDraft ?? {},
+              contextBudgets: contextDraft ?? {},
+              imageModelIds: imageDraft ?? state?.models?.imageModelIds ?? [],
+            }),
+          });
+          if (result?.state) setState(result.state);
+          setEffortDraft(null);
+          setContextDraft(null);
+          setImageDraft(null);
+          return { tone: "ok", text: t("msg.prefsSaved") };
         });
 
       const onCheckin = (account) =>
@@ -1302,9 +1355,20 @@ window.__ModuleLoader__.load({
               { type: "button", className: "dtm-btn dtm-btn-primary", disabled: busy !== "" || modelDraft === null, onClick: onSaveModels },
               busy === "models" ? t("page.loading") : t("action.saveModels"),
             ),
+            h(
+              "button",
+              {
+                type: "button",
+                className: "dtm-btn dtm-btn-primary",
+                disabled: busy !== "" || (effortDraft === null && contextDraft === null && imageDraft === null),
+                onClick: onSavePreferences,
+              },
+              busy === "models:preferences" ? t("page.loading") : t("label.savePrefs"),
+            ),
           ),
         ),
         h("p", { className: "dtm-note" }, t("label.modelsHint")),
+        h("p", { className: "dtm-note" }, t("label.prefsHint")),
         h(
           "div",
           { className: "dtm-meta" },
@@ -1453,6 +1517,93 @@ window.__ModuleLoader__.load({
                             model.promoKey === "off_peak_discount" || model.promoKey === "off_peak_member_discount_18_9"
                               ? h("span", { className: "dtm-tag dtm-tag-quiet" }, t("label.promoOffPeak"))
                               : null,
+                          ),
+                          h(
+                            "span",
+                            { className: "dtm-check-meta" },
+                            typeof model.contextWindow === "number"
+                              ? h(
+                                  "span",
+                                  { className: "dtm-tag dtm-tag-quiet", title: t("label.contextWindow") },
+                                  `${t("label.contextWindow")} ${model.contextWindow >= 1000 ? `${Math.round(model.contextWindow / 1000)}K` : model.contextWindow}`,
+                                )
+                              : null,
+                            typeof model.maxContextWindow === "number"
+                              ? h(
+                                  "span",
+                                  { className: "dtm-tag dtm-tag-quiet", title: t("label.maxContext") },
+                                  `${t("label.maxContext")} ${model.maxContextWindow >= 1000 ? `${Math.round(model.maxContextWindow / 1000)}K` : model.maxContextWindow}`,
+                                )
+                              : null,
+                            Object.keys(model.effortOptions ?? {}).length > 0
+                              ? h("span", { className: "dtm-tag dtm-tag-quiet" }, `${t("label.reasoning")}: ${Object.keys(model.effortOptions).join(", ")}`)
+                              : null,
+                            model.imageEnabled === true
+                              ? h("span", { className: "dtm-tag dtm-tag-quiet" }, t("label.imageSupported"))
+                              : null,
+                          ),
+                          Object.keys(model.effortOptions ?? {}).length > 0
+                            ? h(
+                                "span",
+                                { className: "dtm-pref", title: t("label.reasoning") },
+                                t("label.reasoning"),
+                                h(
+                                  "select",
+                                  {
+                                    value: (effortDraft ?? state?.models?.thinkingEfforts ?? {})[model.id] ?? "",
+                                    onChange: (event) => {
+                                      const value = event.target.value;
+                                      const next = { ...(effortDraft ?? state?.models?.thinkingEfforts ?? {}) };
+                                      if (value === "") next[model.id] = null;
+                                      else next[model.id] = value;
+                                      setEffortDraft(next);
+                                    },
+                                  },
+                                  h("option", { value: "" }, t("label.defaultChoice")),
+                                  ...Object.keys(model.effortOptions).map((level) =>
+                                    h("option", { key: level, value: level }, level),
+                                  ),
+                                ),
+                              )
+                            : null,
+                          Array.isArray(model.contextOptions) && model.contextOptions.length > 1
+                            ? h(
+                                "span",
+                                { className: "dtm-pref", title: t("label.context") },
+                                t("label.context"),
+                                h(
+                                  "select",
+                                  {
+                                    value: (contextDraft ?? state?.models?.contextBudgets ?? {})[model.id] ?? "",
+                                    onChange: (event) => {
+                                      const value = event.target.value;
+                                      const next = { ...(contextDraft ?? state?.models?.contextBudgets ?? {}) };
+                                      if (value === "") next[model.id] = null;
+                                      else next[model.id] = Number(value);
+                                      setContextDraft(next);
+                                    },
+                                  },
+                                  h("option", { value: "" }, t("label.defaultChoice")),
+                                  ...model.contextOptions.map((value) =>
+                                    h("option", { key: value, value: value }, value >= 1000 ? `${value / 1000}K` : String(value)),
+                                  ),
+                                ),
+                              )
+                            : null,
+                          h(
+                            "span",
+                            {
+                              className: "dtm-pref",
+                              title: model.imageSupportedByTrae === true ? t("label.imageSupported") : t("label.imageHint"),
+                            },
+                            h("input", {
+                              type: "checkbox",
+                              "aria-label": t("label.imageInput"),
+                              checked: model.imageSupportedByTrae === true || imageSelected.has(model.id),
+                              disabled: model.imageSupportedByTrae === true,
+                              onChange: (event) => toggleImageModel(model.id, event.target.checked),
+                            }),
+                            t("label.imageInput"),
                           ),
                         ),
                         h("code", { className: "dtm-check-id" }, model.id),

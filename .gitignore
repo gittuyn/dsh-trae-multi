@@ -10,6 +10,8 @@
 .trae-multi-profiles.*.json
 .trae-multi-account.*.json
 .trae-multi-models.*.json
+.trae-multi-preferences.*.json
+.trae-multi-catalog.*.json
 .trae-multi-checkin.*.json
 .trae-multi-status.*.json
 .trae-multi*.log

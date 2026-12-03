@@ -131,6 +131,15 @@ immediately. The automatic pass runs every `refreshIntervalMinutes` (default
 **120**, two hours); one minute is the floor. The card shows both the last
 successful pass and when the next one is due. A manual refresh resets that clock.
 
+## Model options
+
+For models whose official Trae directory advertises reasoning levels or an extended
+context window, the Models tab offers a reasoning selector and a context selector.
+An empty choice means Trae's own default is applied. Saved choices are validated on
+the server; unsupported levels and window sizes are rejected rather than silently
+sent upstream. DSH's native reasoning picker also sees the selected default through
+the adapter's resolved model info.
+
 ## Daily check-in
 
 Each account claims its own daily reward with the device id its own login
@@ -165,6 +174,7 @@ All under `$DSH_HOME`:
 | `.trae-multi-profiles.cn.json` | login directories added on the page |
 | `.trae-multi-account.cn.json` | the pinned billing account |
 | `.trae-multi-models.cn.json` | the model selection |
+| `.trae-multi-preferences.cn.json` | per-model reasoning levels and context windows |
 | `.trae-multi-checkin.cn.json` | today's check-in outcomes |
 | `.trae-multi-status.cn.json` | the last status snapshot |
 | `.trae-multi.cn.log` | append-only log (truncated past 512 KiB) |

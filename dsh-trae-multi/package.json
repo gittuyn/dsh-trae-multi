@@ -15,6 +15,7 @@
     "client.js",
     "cordis.patch.yml",
     "lib",
+    "!lib/*.bak-*",
     "locale",
     "README.md"
   ],
