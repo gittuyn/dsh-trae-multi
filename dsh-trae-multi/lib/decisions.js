@@ -225,3 +225,86 @@ export function accountIdOf(credential, createHash) {
 export function providerIdOf(accountId, prefix = "trae-cn-") {
   return `${prefix}${String(accountId).slice(0, 8)}`;
 }
+
+/** Prefix of a Trae device-centre key; the suffix is the did/rdid or an `aha-` ldid. */
+export const DEVICE_CENTER_PREFIX = "iCubeAuthInfo://icube-dc:";
+
+/**
+ * How trustworthy the device id read from one `storage.json` is.
+ *
+ * A Trae install can carry SEVERAL `iCubeAuthInfo://icube-dc:` entries at once:
+ * a numeric did/rdid (the value upstream judges) and an `aha-`-prefixed ldid
+ * (which upstream does not). When two numeric entries sit side by side — which
+ * happens after two accounts signed in on the same profile — there is no way to
+ * tell which one belongs to the credential now stored there, and the identity
+ * reader falls back to `telemetry.devDeviceId`: a UUID upstream has never heard
+ * of, so check-in answers 9074 and a refresh answers 20403.
+ *
+ * The reader cannot resolve that ambiguity, so the SCANNER must: prefer a copy
+ * whose storage names exactly one numeric device. Shape only — the numeric id has
+ * been observed at 16 digits, so no digit count is assumed.
+ *
+ * Returns `unique` (exactly one numeric entry — trustworthy), `legacy` (no
+ * numeric entry but exactly one entry of any shape — the old contract, preserved
+ * because such an install has no ambiguity to resolve) or `ambiguous` (anything
+ * else: zero entries, or several with no single numeric winner).
+ */
+export function deviceIdentityConfidence(storage) {
+  if (storage === null || typeof storage !== "object" || Array.isArray(storage)) return "ambiguous";
+  const suffixes = Object.keys(storage)
+    .filter((key) => key.startsWith(DEVICE_CENTER_PREFIX))
+    .map((key) => key.slice(DEVICE_CENTER_PREFIX.length))
+    .filter((suffix) => suffix !== "");
+  const numeric = suffixes.filter((suffix) => /^\d+$/.test(suffix));
+  if (numeric.length === 1) return "unique";
+  if (numeric.length === 0 && suffixes.length === 1) return "legacy";
+  return "ambiguous";
+}
+
+/**
+ * Whether `candidate` should displace `incumbent` for one account.
+ *
+ * THE EXPIRY IS NOT THE PRIZE. An access token lives days; a refresh token lives
+ * months. What decides whether a login survives is therefore not which access
+ * token currently lasts longest, but whether that copy can RENEW itself at all.
+ * Ranking by expiry first gets the observed real-world case exactly backwards:
+ *
+ *   AppData (client install)  access 4.8d  identity ambiguous  NO keypair
+ *   mirror/wang               access 3.3d  identity unique     keypair present
+ *
+ * Expiry-first keeps AppData, so the pool runs on the one copy that cannot sign a
+ * refresh proof. It survives a few days without touching upstream, then the access
+ * token expires and there is no way back — the very outcome that looks like "the
+ * account died". The mirror lives 1.5 days less today and renews for months.
+ *
+ * So the rules are ordered by what actually determines survival:
+ *
+ *   1. A copy that can renew itself beats one that cannot. "Can renew" means the
+ *      install's storage carries the device keypair the refresh proof is signed
+ *      with; without it the current contract cannot even be attempted.
+ *   2. A trustworthy device identity beats an ambiguous one. An ambiguous copy
+ *      falls back to `telemetry.devDeviceId`, a UUID upstream has never seen, so
+ *      both check-in (9074) and refresh (20403) reject it.
+ *   3. Only then does the longer-lived token win — among copies that are equally
+ *      able to keep themselves alive, the one with more runway is better.
+ *
+ * A shorter expiry can therefore lose to a healthier copy. That is deliberate: a
+ * token that outlives its own refreshability is a liability, not an asset.
+ */
+export function prefersCandidate(candidate, incumbent) {
+  if (incumbent === undefined) return true;
+  const candidateRefreshable = candidate?.refreshable === true;
+  const incumbentRefreshable = incumbent?.refreshable === true;
+  if (candidateRefreshable !== incumbentRefreshable) return candidateRefreshable;
+  const candidateRank = identityRank(candidate?.confidence);
+  const incumbentRank = identityRank(incumbent?.confidence);
+  if (candidateRank !== incumbentRank) return candidateRank > incumbentRank;
+  return (candidate?.expiresAtMs ?? 0) > (incumbent?.expiresAtMs ?? 0);
+}
+
+/** Ordering of {@link deviceIdentityConfidence} results, best first. */
+export function identityRank(confidence) {
+  if (confidence === "unique") return 2;
+  if (confidence === "legacy") return 1;
+  return 0;
+}

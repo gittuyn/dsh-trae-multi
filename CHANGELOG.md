@@ -3,6 +3,30 @@
 Every release, newest first. Versions follow the plugin's own `package.json`; the
 repository tags are `v<version>`.
 
+## v0.12.0 — the copy that can refresh wins
+
+- **Fixed: duplicate logins were settled by the wrong signal.** When one account
+  was signed in on several copies (the client install plus the plugin's mirror),
+  the copy with the longest access-token expiry won. Measured on a real machine,
+  that rule kept the *only* copy that could not refresh itself: the client
+  install, whose `storage.json` names three device entries, so the identity
+  reader fell back to `telemetry.devDeviceId` (a UUID upstream never saw) and
+  found no device keypair to sign a refresh proof with. The pool therefore ran on
+  a login with 4.8 days of runway and no way back, while two clean mirrors with
+  3.3 days of access token and ~170 days of refreshable life were discarded as
+  duplicates. Selection is now ordered by what actually keeps a login alive: **can
+  it refresh itself** (does the storage carry the device keypair), then **is its
+  device identity unambiguous**, and only then the longer expiry. A shorter-lived
+  token can now displace a longer-lived one — deliberately, because a token that
+  outlives its own refreshability is a liability, not an asset.
+- **Fixed:** `insideMirror` compared `dir` against `mirrorRoot()` with a raw
+  `startsWith`, but the scan yields `C:/` paths while `mirrorRoot()` is built with
+  `join()` and carries backslashes on Windows. Every mirror directory was
+  therefore treated as an outside source and re-mirrored into itself on each
+  pass. Paths are now compared with folded separators and case.
+- **Changed:** the skip reasons for duplicate logins now name the winning copy's
+  refreshability and identity quality instead of "lives longer".
+
 ## Unreleased
 
 - **Model options:** per-model reasoning-effort and context-window selectors on the

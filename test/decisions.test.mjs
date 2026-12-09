@@ -6,12 +6,16 @@
 import { createHash } from "node:crypto";
 import {
   CREDIT_WINDOWS_MS,
+  DEVICE_CENTER_PREFIX,
   activeAccountOf,
   accountIdOf,
+  deviceIdentityConfidence,
   expiringOf,
+  identityRank,
   isOfficialModel,
   modelEconomics,
   modelSource,
+  prefersCandidate,
   providerIdOf,
   rankAccounts,
 } from "../dsh-trae-multi/lib/decisions.js";
@@ -198,6 +202,135 @@ eq(
   "the provider id is the id prefix",
   providerIdOf(idA),
   `trae-cn-${idA.slice(0, 8)}`,
+);
+
+// ---------------------------------------------------------------------------
+console.log("\n# device identity confidence");
+// ---------------------------------------------------------------------------
+const dc = (suffix) => `${DEVICE_CENTER_PREFIX}${suffix}`;
+const storageWith = (...suffixes) => {
+  const storage = { "theme": "dark", "iCubeAuthInfo://usertag": "{}" };
+  for (const suffix of suffixes) storage[dc(suffix)] = "{\"privateKeyPEM\":\"p\"}";
+  return storage;
+};
+
+eq("one numeric device is unambiguous", deviceIdentityConfidence(storageWith("1893271566521547")), "unique");
+eq(
+  "a single aha-prefixed device keeps the legacy contract",
+  deviceIdentityConfidence(storageWith("aha-67f33bb672a26d68824fffed160aa441")),
+  "legacy",
+);
+eq(
+  "two numeric devices cannot be attributed",
+  deviceIdentityConfidence(storageWith("1773927092467619", "1893271566521547")),
+  "ambiguous",
+);
+eq(
+  "the observed three-entry install is ambiguous",
+  deviceIdentityConfidence(
+    storageWith("aha-67f33bb672a26d68824fffed160aa441", "1773927092467619", "1893271566521547"),
+  ),
+  "ambiguous",
+);
+eq(
+  "one numeric plus one aha entry resolves to the numeric one",
+  deviceIdentityConfidence(storageWith("aha-67f33bb672a26d68824fffed160aa441", "1893271566521547")),
+  "unique",
+);
+eq("no device entry at all is ambiguous", deviceIdentityConfidence(storageWith()), "ambiguous");
+eq("an empty document is ambiguous", deviceIdentityConfidence({}), "ambiguous");
+eq("a null document is ambiguous", deviceIdentityConfidence(null), "ambiguous");
+eq("an array is not a document", deviceIdentityConfidence([]), "ambiguous");
+eq(
+  "a key with an empty suffix names no device",
+  deviceIdentityConfidence({ [DEVICE_CENTER_PREFIX]: "{}" }),
+  "ambiguous",
+);
+eq(
+  "an unrelated key that merely contains the prefix is ignored",
+  deviceIdentityConfidence({ "x-iCubeAuthInfo://icube-dc:123": "{}", [dc("456")]: "{}" }),
+  "unique",
+);
+eq("a 16-digit id is numeric", deviceIdentityConfidence(storageWith("1234567890123456")), "unique");
+eq("a short numeric id is numeric too", deviceIdentityConfidence(storageWith("42")), "unique");
+
+eq("unique ranks above legacy", identityRank("unique") > identityRank("legacy"), true);
+eq("legacy ranks above ambiguous", identityRank("legacy") > identityRank("ambiguous"), true);
+eq("an unknown rank is the lowest", identityRank("nonsense"), 0);
+
+// ---------------------------------------------------------------------------
+console.log("\n# duplicate login preference");
+// ---------------------------------------------------------------------------
+const login = (expiresAtMs, confidence, refreshable) => ({ expiresAtMs, confidence, refreshable });
+
+eq("no incumbent means the candidate wins", prefersCandidate(login(NOW, "ambiguous", false), undefined), true);
+
+// Rule 1: refreshability outranks everything else.
+eq(
+  "a refreshable copy beats a longer-lived one that cannot refresh",
+  prefersCandidate(login(NOW - DAY, "unique", true), login(NOW + DAY, "unique", false)),
+  true,
+);
+eq(
+  "a copy that cannot refresh never displaces a refreshable one",
+  prefersCandidate(login(NOW + DAY, "unique", false), login(NOW - DAY, "unique", true)),
+  false,
+);
+eq(
+  "refreshability outranks a cleaner identity too",
+  prefersCandidate(login(NOW, "ambiguous", true), login(NOW, "unique", false)),
+  true,
+);
+eq(
+  "the measured case: refreshable mirror beats the non-refreshable client install",
+  prefersCandidate(login(NOW - 1.5 * DAY, "unique", true), login(NOW, "ambiguous", false)),
+  true,
+);
+
+// Rule 2: among equally refreshable copies the cleaner identity wins.
+eq(
+  "among refreshable copies the cleaner identity wins",
+  prefersCandidate(login(NOW, "unique", true), login(NOW, "ambiguous", true)),
+  true,
+);
+eq(
+  "among refreshable copies a dirtier identity loses",
+  prefersCandidate(login(NOW, "ambiguous", true), login(NOW, "unique", true)),
+  false,
+);
+
+// Rule 3: expiry only settles a full tie on the first two rules.
+eq(
+  "with equal health the longer-lived token wins",
+  prefersCandidate(login(NOW + DAY, "unique", true), login(NOW, "unique", true)),
+  true,
+);
+eq(
+  "with equal health the shorter-lived token loses",
+  prefersCandidate(login(NOW - DAY, "unique", true), login(NOW, "unique", true)),
+  false,
+);
+eq(
+  "a full tie keeps the incumbent",
+  prefersCandidate(login(NOW, "unique", true), login(NOW, "unique", true)),
+  false,
+);
+eq(
+  "two copies that can neither refresh nor identify themselves fall back to expiry",
+  prefersCandidate(login(NOW + DAY, "ambiguous", false), login(NOW, "ambiguous", false)),
+  true,
+);
+
+// Missing fields must not make a copy look healthy.
+eq(
+  "an absent refreshable flag is not refreshable",
+  prefersCandidate(login(NOW, "unique", true), { expiresAtMs: NOW, confidence: "unique" }),
+  true,
+);
+eq(
+  "a missing expiry is treated as epoch zero",
+  prefersCandidate({ confidence: "unique", refreshable: true }, { confidence: "unique", refreshable: true }),
+  false,
 );
 
 // ---------------------------------------------------------------------------

@@ -30,11 +30,27 @@ import * as trae from "./lib/trae-protocol.js";
 import {
   CREDIT_WINDOWS_MS as SHARED_CREDIT_WINDOWS_MS,
   activeAccountOf as sharedActiveAccountOf,
+  deviceIdentityConfidence,
   expiringOf as sharedExpiringOf,
   modelEconomics as sharedModelEconomics,
+  prefersCandidate,
 } from "./lib/decisions.js";
 
 export const name = "dsh-trae-multi";
+
+/**
+ * Normalise a path so two spellings of the same directory compare equal.
+ *
+ * `localTraeDirs()` yields candidates built with forward slashes on every
+ * platform, while `mirrorRoot()` is built with `join()` and therefore carries
+ * backslashes on Windows. A raw `startsWith` then never matches on Windows, and
+ * every directory inside the mirror is misread as "outside" — so the scanner
+ * copies a mirror into itself on each pass. Folding separators and case fixes
+ * both halves of that on Windows while staying a no-op on POSIX.
+ */
+function normalizeForCompare(path) {
+  return String(path).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+}
 
 export const inject = ["llm"];
 
@@ -1324,8 +1340,15 @@ export function apply(ctx, config) {
         continue;
       }
       let raw;
+      let document;
       try {
-        raw = trae.parseTraeStorageDocument(readFileSync(storage, "utf8"));
+        const text = readFileSync(storage, "utf8");
+        raw = trae.parseTraeStorageDocument(text);
+        // The credential blob is not the whole document: the device entries sit
+        // beside it, one key per `iCubeAuthInfo://icube-dc:` value. Read the same
+        // text twice rather than re-reading the file, so one login can never be
+        // judged from two different snapshots.
+        document = JSON.parse(text);
       } catch (error) {
         skipped.push({ dir, reason: `cannot read the login (${error?.message ?? String(error)})` });
         continue;
@@ -1360,11 +1383,29 @@ export function apply(ctx, config) {
       }
       const accountId = accountIdOf(normalized);
       const name = normalized.accountName ?? accountId.slice(0, 8);
-      trace(`scanned ${dir}: ${name} (device ${identity.deviceId})`);
+      // How much the device id read from THIS copy can be trusted. A copy whose
+      // storage names several device entries cannot be attributed to the
+      // credential beside it, and the identity reader then falls back to a UUID
+      // the upstream has never seen (check-in 9074, refresh 20403). Recorded per
+      // copy so duplicates are settled by identity quality instead of by
+      // whichever directory the scan reached first.
+      const confidence = deviceIdentityConfidence(document);
+      // Whether this copy can renew its own access token. The current refresh
+      // contract signs a proof with the install's device keypair; without one
+      // there is nothing to sign and the request is not even attempted. An
+      // access token that outlives its refreshability is a dead end, so this
+      // outranks expiry when choosing between two logins for one account.
+      const refreshable = identity.deviceKeyPair !== undefined;
+      trace(`scanned ${dir}: ${name} (device ${identity.deviceId}, identity ${confidence}, ${refreshable ? "refreshable" : "cannot refresh"})`);
       // Mirror the client's login into the plugin's own tree and bill from there.
       // A directory already inside the mirror is its own source; only outside
       // directories (the client install) are copied in.
-      const insideMirror = dir.toLowerCase().startsWith(mirrorRoot().toLowerCase());
+      //
+      // Compare with normalised separators: `localTraeDirs()` can yield `C:/...`
+      // while `mirrorRoot()` is built with `join()` and carries `C:\...`. A raw
+      // `startsWith` then reports every mirror directory as "outside", so the
+      // scanner re-mirrors a mirror into itself.
+      const insideMirror = normalizeForCompare(dir).startsWith(normalizeForCompare(mirrorRoot()));
       const billedDir = insideMirror ? dir : mirrorLogin(dir, accountId, name);
       if (billedDir === undefined) {
         skipped.push({ dir, reason: `cannot mirror this login into ${mirrorRoot()}` });
@@ -1372,22 +1413,30 @@ export function apply(ctx, config) {
       }
       const previous = chosen.get(accountId);
       if (previous !== undefined) {
-        const previousExpiry = previous.credential.expiresAtMs ?? 0;
-        const thisExpiry = normalized.expiresAtMs ?? 0;
-        // Keep the longer-lived login; drop the loser with a reason the page shows.
-        if (previousExpiry >= thisExpiry) {
+        // A copy that can renew itself wins, then the cleaner identity, and only
+        // then the longer expiry. See `prefersCandidate` for why expiry is last:
+        // ranking by it kept the one copy in the pool that could never refresh.
+        if (prefersCandidate(
+          { expiresAtMs: normalized.expiresAtMs, confidence, refreshable },
+          {
+            expiresAtMs: previous.credential.expiresAtMs,
+            confidence: previous.confidence,
+            refreshable: previous.refreshable,
+          },
+        )) {
+          skipped.push({
+            dir: previous.dir,
+            reason: `duplicate login for ${name} (account ${accountId.slice(0, 8)}) — superseded by ${dir}, which can ${refreshable ? "refresh itself" : "not refresh"} with a ${confidence} device identity`,
+          });
+        } else {
           skipped.push({
             dir,
-            reason: `duplicate login for ${name} (account ${accountId.slice(0, 8)}) — the copy in ${previous.dir} lives longer and supplies this account's device identity`,
+            reason: `duplicate login for ${name} (account ${accountId.slice(0, 8)}) — the copy in ${previous.dir} can ${previous.refreshable ? "refresh itself" : "not refresh"} with a ${previous.confidence} device identity`,
           });
           continue;
         }
-        skipped.push({
-          dir: previous.dir,
-          reason: `duplicate login for ${name} (account ${accountId.slice(0, 8)}) — superseded by ${dir}, which lives longer`,
-        });
       }
-      chosen.set(accountId, { dir: billedDir, sourceDir: dir, credential: normalized, identity, name });
+      chosen.set(accountId, { dir: billedDir, sourceDir: dir, credential: normalized, identity, confidence, refreshable, name });
     }
 
     for (const [accountId, entry] of chosen) {
