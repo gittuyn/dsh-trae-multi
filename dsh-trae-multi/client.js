@@ -88,6 +88,8 @@ window.__ModuleLoader__.load({
       "msg.profileEmpty": "请先填写目录路径",
       "action.test": "测试",
       "action.testAll": "全部测试",
+      "action.launchLogin": "独立设备添加账号",
+      "action.reloginIsolated": "独立设备重登",
       "action.renew": "续期",
       "action.delete": "删除",
       "action.import": "导入",
@@ -143,6 +145,14 @@ window.__ModuleLoader__.load({
       "msg.renewFailed": "续期失败",
       "msg.noAccount": "没有可用的账号",
       "msg.copyFailed": "复制失败，请手动选择",
+      "msg.launchingLogin": "正在启动 Trae CN…",
+      "msg.loginLaunched": "已用独立设备号启动 Trae CN",
+      "msg.loginLaunchedHint": "请在新窗口中完成登录，登录成功后会自动加入号池（设备号",
+      "label.launchLoginHint": "自动创建新 profile 目录和独立 16 位设备号并启动 Trae CN，避免多账号互踢",
+      "label.deviceConflict": "同设备冲突",
+      "label.deviceConflictBanner": "检测到同设备号冲突",
+      "label.deviceConflictHint": "共用同一设备号，Trae CN 服务端会互踢导致 401。请对失效账号点击「独立设备重登」。",
+      "label.deviceConflictRow": "与以下账号共用同一设备号（会被互踢）",
       "label.models": "模型",
       "label.modelsHint":
         "勾选要在模型选择器里出现的模型。全部勾选等于不过滤；全部取消等于一个都不提供。改完立刻生效，不需要重启。",
@@ -301,6 +311,8 @@ window.__ModuleLoader__.load({
       "msg.profileEmpty": "Enter a directory path first",
       "action.test": "Test",
       "action.testAll": "Test all",
+      "action.launchLogin": "Sign in new account",
+      "action.reloginIsolated": "Re-login isolated",
       "action.renew": "Renew",
       "action.delete": "Remove",
       "action.import": "Import",
@@ -356,6 +368,14 @@ window.__ModuleLoader__.load({
       "msg.renewFailed": "Renew failed",
       "msg.noAccount": "No account available",
       "msg.copyFailed": "Copy failed, select it manually",
+      "msg.launchingLogin": "Launching Trae CN…",
+      "msg.loginLaunched": "Trae CN launched on an isolated device",
+      "msg.loginLaunchedHint": "Sign in inside the new window; the plugin will add it automatically (device",
+      "label.launchLoginHint": "Creates a new profile directory with a unique 16-digit device id and launches Trae CN so accounts never sign each other out",
+      "label.deviceConflict": "Shared device",
+      "label.deviceConflictBanner": "Shared device id detected",
+      "label.deviceConflictHint": "share one device id; Trae CN revokes the older session (401). Click Re-login isolated on the affected account.",
+      "label.deviceConflictRow": "Shares a device id with (sessions revoke each other)",
       "label.models": "Models",
       "label.modelsHint":
         "Tick the models the model picker should offer. Everything ticked means no filter; nothing ticked means nothing is offered. Takes effect immediately, no restart.",
@@ -851,6 +871,19 @@ window.__ModuleLoader__.load({
           };
         });
 
+      const onLaunchLogin = (account) =>
+        run(account ? `relogin:${account.id}` : "launch-login", async () => {
+          const payload = account ? { accountId: account.id } : {};
+          const result = await request("/launch-login", { method: "POST", body: JSON.stringify(payload) });
+          if (result?.state) setState(result.state);
+          const who = account?.name ? ` (${account.name})` : "";
+          const did = result?.deviceId ? ` ${result.deviceId})` : ")";
+          return {
+            tone: "ok",
+            text: `${t("msg.loginLaunched")}${who} · ${t("msg.loginLaunchedHint")}${did}`,
+          };
+        });
+
       const onScan = () =>
         run("scan", async () => {
           const before = new Set((Array.isArray(state?.accounts) ? state.accounts : []).map((account) => account.id));
@@ -1016,6 +1049,7 @@ window.__ModuleLoader__.load({
         });
 
       const accounts = Array.isArray(state?.accounts) ? state.accounts : [];
+      const deviceConflicts = Array.isArray(state?.deviceConflicts) ? state.deviceConflicts : [];
       const profileList = Array.isArray(state?.profileDirs) ? state.profileDirs : [];
       const checkinRows = Array.isArray(state?.checkin?.rows) ? state.checkin.rows : [];
       const checkinOf = (accountId) => checkinRows.find((item) => item.accountId === accountId);
@@ -1073,6 +1107,17 @@ window.__ModuleLoader__.load({
             {
               type: "button",
               className: "dtm-btn dtm-btn-primary",
+              disabled: busy !== "",
+              title: t("label.launchLoginHint"),
+              onClick: () => void onLaunchLogin(),
+            },
+            busy === "launch-login" ? t("msg.launchingLogin") : t("action.launchLogin"),
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "dtm-btn",
               disabled: busy !== "",
               title: t("label.scanHint"),
               onClick: onScan,
@@ -1142,10 +1187,27 @@ window.__ModuleLoader__.load({
               { className: "dtm-sect" },
               h("p", { className: "dtm-note" }, t("label.empty")),
               h("p", { className: "dtm-note" }, t("label.emptyHint")),
+              h(
+                "div",
+                { className: "dtm-actions" },
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "dtm-btn dtm-btn-primary",
+                    disabled: busy !== "",
+                    title: t("label.launchLoginHint"),
+                    onClick: () => void onLaunchLogin(),
+                  },
+                  busy === "launch-login" ? t("msg.launchingLogin") : t("action.launchLogin"),
+                ),
+              ),
             )
           : accounts.map((account) => {
               const checkinRow = checkinOf(account.id);
-              const tone = account.cooling ? "warn" : account.lastFailure ? "bad" : "ok";
+              const conflictPeers = Array.isArray(account.deviceConflictWith) ? account.deviceConflictWith : [];
+              const hasConflict = conflictPeers.length > 0;
+              const tone = account.cooling ? "warn" : account.lastFailure ? "bad" : hasConflict ? "warn" : "ok";
               const statusText = account.cooling ? t("label.cooling") : account.lastFailure ? t("label.failed") : t("label.ok");
               const left = remaining(account.tokenExpiresAt);
               const tokenLine = formatWhen(account.tokenExpiresAt);
@@ -1175,6 +1237,17 @@ window.__ModuleLoader__.load({
                       )
                     : null,
                   h("span", { className: `dtm-pill dtm-pill-${tone}` }, h("i", { className: "dtm-dot" }), statusText),
+                  hasConflict
+                    ? h(
+                        "span",
+                        {
+                          className: "dtm-pill dtm-pill-bad",
+                          title: `${t("label.deviceConflictRow")}: ${conflictPeers.join(", ")}`,
+                        },
+                        h("i", { className: "dtm-dot" }),
+                        t("label.deviceConflict"),
+                      )
+                    : null,
                   h(
                     "button",
                     {
@@ -1189,6 +1262,19 @@ window.__ModuleLoader__.load({
                   h(
                     "div",
                     { className: "dtm-actions" },
+                    hasConflict || account.lastFailure
+                      ? h(
+                          "button",
+                          {
+                            type: "button",
+                            className: "dtm-btn dtm-btn-primary",
+                            disabled: busy !== "",
+                            title: t("label.launchLoginHint"),
+                            onClick: () => void onLaunchLogin(account),
+                          },
+                          busy === `relogin:${account.id}` ? t("msg.launchingLogin") : t("action.reloginIsolated"),
+                        )
+                      : null,
                     h(
                       "button",
                       { type: "button", className: "dtm-btn", disabled: busy !== "", onClick: () => void onTest(account) },
@@ -1271,6 +1357,13 @@ window.__ModuleLoader__.load({
                     checkinRow?.credits === undefined ? null : h("b", null, ` +${checkinRow.credits}`),
                   ),
                 ),
+                hasConflict
+                  ? h(
+                      "div",
+                      { className: "dtm-failure" },
+                      `${t("label.deviceConflictRow")}: ${conflictPeers.join("、")} (${account.deviceId ?? ""})`,
+                    )
+                  : null,
                 account.lastFailure ? h("div", { className: "dtm-failure" }, account.lastFailure) : null,
               );
             }),
@@ -1951,6 +2044,15 @@ window.__ModuleLoader__.load({
         showPhase === undefined ? null : h("div", { className: "dtm-msg dtm-msg-warn" }, showPhase),
         error === null ? null : h("div", { className: "dtm-msg dtm-msg-bad" }, `${t("page.error")}: ${error}`),
         message === null ? null : h("div", { className: `dtm-msg dtm-msg-${message.tone === "ok" ? "ok" : "bad"}` }, message.text),
+        deviceConflicts.length === 0
+          ? null
+          : h(
+              "div",
+              { className: "dtm-msg dtm-msg-bad" },
+              `${t("label.deviceConflictBanner")}：${deviceConflicts
+                .map((group) => `${(group.accounts ?? []).map((item) => item.name).join(" / ")} (${group.deviceId})`)
+                .join("；")} — ${t("label.deviceConflictHint")}`,
+            ),
         state?.lastError === undefined ? null : h("div", { className: "dtm-msg dtm-msg-bad" }, `${t("banner.lastError")}: ${state.lastError}`),
         scanReportCard,
         h(

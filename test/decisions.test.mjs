@@ -11,6 +11,8 @@ import {
   accountIdOf,
   deviceIdentityConfidence,
   expiringOf,
+  findDeviceConflicts,
+  generateUniqueDeviceId,
   identityRank,
   isOfficialModel,
   modelEconomics,
@@ -19,6 +21,9 @@ import {
   prefersCandidate,
   providerIdOf,
   rankAccounts,
+  safeProfileSlotName,
+  seedStorageDocument,
+  traeExecutableCandidates,
 } from "../dsh-trae-multi/lib/decisions.js";
 
 let failures = 0;
@@ -400,6 +405,70 @@ const disabledPlan = planProviderRoutes({
 });
 eq("both disabled starts no shim routes", disabledPlan.shimRoutes, []);
 eq("both disabled registers no Host providers", disabledPlan.providerRoutes, []);
+
+// ---------------------------------------------------------------------------
+console.log("\n# same-device conflict detection");
+// ---------------------------------------------------------------------------
+const noConflict = findDeviceConflicts([
+  { id: "4b8b948d", name: "王少", deviceId: "1893271566521547" },
+  { id: "fab37cc7", name: "Tony", deviceId: "1773927092467619" },
+]);
+eq("distinct device ids produce no conflicts", noConflict.groups, []);
+eq("distinct device ids leave byAccountId empty", noConflict.byAccountId.size, 0);
+
+const sharedDevice = findDeviceConflicts([
+  { id: "4b8b948d", name: "王少", deviceId: "2147820654619257" },
+  { id: "fab37cc7", name: "Tony", deviceId: "2147820654619257" },
+  { id: "99999999", name: "Solo", deviceId: "3333333333333333" },
+  { id: "00000000", name: "NoDev", deviceId: undefined },
+]);
+eq("shared device id is grouped as a single conflict", sharedDevice.groups.length, 1);
+eq("conflict group reports the shared device id", sharedDevice.groups[0].deviceId, "2147820654619257");
+eq("王少 sees Tony as its conflict sibling", sharedDevice.byAccountId.get("4b8b948d"), ["Tony"]);
+eq("Tony sees 王少 as its conflict sibling", sharedDevice.byAccountId.get("fab37cc7"), ["王少"]);
+eq("unrelated account is not flagged", sharedDevice.byAccountId.has("99999999"), false);
+eq("missing deviceId is not flagged", sharedDevice.byAccountId.has("00000000"), false);
+
+// ---------------------------------------------------------------------------
+console.log("\n# isolated login profile seeding and executable discovery");
+// ---------------------------------------------------------------------------
+let seq = 0;
+const deterministicDid = generateUniqueDeviceId([], () => (seq += 1));
+eq("generated device id is 16 digits", deterministicDid.length, 16);
+ok("generated device id is numeric with non-zero first digit", /^[1-9]\d{15}$/.test(deterministicDid));
+
+// Collision avoidance: first generated candidate collides, second succeeds.
+let attemptIndex = 0;
+const avoided = generateUniqueDeviceId(["2222222222222222"], (min) => {
+  const firstBatch = attemptIndex < 16;
+  attemptIndex += 1;
+  return firstBatch ? (min === 1 ? 1 : 2) : (min === 1 ? 3 : 4);
+});
+ok("collision is skipped for a fresh device id", avoided !== "2222222222222222" && /^[1-9]\d{15}$/.test(avoided));
+
+const seeded = JSON.parse(seedStorageDocument("1893271566521547"));
+eq("seeded storage sets device_id", seeded.device_id, "1893271566521547");
+eq("seeded storage sets has_device_id_updated_to_aha to string false", seeded.has_device_id_updated_to_aha, "false");
+
+eq("safe slot name strips traversal and non-ASCII", safeProfileSlotName("../王少/..", "ab12"), "login-account-ab12");
+eq("safe slot name keeps clean ascii prefix and suffix", safeProfileSlotName("4b8b948d", "k9x1"), "login-4b8b948d-k9x1");
+
+const winCandidates = traeExecutableCandidates({
+  platform: "win32",
+  home: "C:\\Users\\Tony",
+  env: {
+    LOCALAPPDATA: "C:\\Users\\Tony\\AppData\\Local",
+    ProgramFiles: "C:\\Program Files",
+    PATH: "C:\\Windows;D:\\Custom\\Trae CN\\bin",
+  },
+  configured: "E:\\MyTrae\\Trae CN.exe",
+});
+eq("configured executable comes first on Windows", winCandidates[0], "E:\\MyTrae\\Trae CN.exe");
+ok("default LocalAppData executable is included", winCandidates.includes("C:\\Users\\Tony\\AppData\\Local\\Programs\\Trae CN\\Trae CN.exe"));
+ok("PATH Trae CN\\bin parent executable is discovered", winCandidates.includes("D:\\Custom\\Trae CN\\Trae CN.exe"));
+
+const macCandidates = traeExecutableCandidates({ platform: "darwin", home: "/Users/tony" });
+eq("macOS checks /Applications/Trae CN.app first", macCandidates[0], "/Applications/Trae CN.app");
 
 // ---------------------------------------------------------------------------
 console.log(`\n${checks} checks, ${failures} failure(s)`);

@@ -328,3 +328,131 @@ export function planProviderRoutes({ accountRoutes = [], aggregateRoute, perAcco
   if (aggregate && aggregateRoute !== undefined) shimRoutes.push(aggregateRoute);
   return { shimRoutes, providerRoutes };
 }
+
+/**
+ * Detect accounts that share the same Trae CN device id.
+ *
+ * Trae CN keeps one live session per device id: when two accounts are signed in
+ * inside the same client directory, both mirrors end up carrying the same
+ * `deviceId` and the server revokes the older session (`401 code 1001`).
+ * Surfacing the collision turns a mysterious auth failure into an actionable
+ * one-click re-login prompt.
+ */
+export function findDeviceConflicts(rows = []) {
+  const buckets = new Map();
+  for (const row of rows) {
+    const deviceId = typeof row?.deviceId === "string" ? row.deviceId.trim() : "";
+    if (deviceId === "") continue;
+    const id = String(row?.id ?? "");
+    if (id === "") continue;
+    const name = typeof row?.name === "string" && row.name !== "" ? row.name : id.slice(0, 8);
+    const list = buckets.get(deviceId) ?? [];
+    if (!list.some((item) => item.id === id)) list.push({ id, name });
+    buckets.set(deviceId, list);
+  }
+  const groups = [];
+  const byAccountId = new Map();
+  for (const [deviceId, list] of buckets) {
+    if (list.length < 2) continue;
+    groups.push({ deviceId, accounts: list });
+    for (const item of list) {
+      byAccountId.set(
+        item.id,
+        list.filter((other) => other.id !== item.id).map((other) => other.name),
+      );
+    }
+  }
+  return { groups, byAccountId };
+}
+
+/**
+ * Generate a fresh 16-digit numeric Trae device id that does not collide with
+ * any existing account's device id.
+ *
+ * The first digit is always 1..9 so the id has no leading zero and matches the
+ * 16-digit numeric format Trae CN accepts when pre-seeding a new profile.
+ */
+export function generateUniqueDeviceId(existingIds = [], nextDigit = () => Math.floor(Math.random() * 10)) {
+  const taken = new Set(
+    [...existingIds].filter((value) => typeof value === "string" && value.trim() !== "").map((value) => value.trim()),
+  );
+  const digit = (min, max) => {
+    const span = max - min + 1;
+    const raw = Number(nextDigit(min, max));
+    const clamped = Number.isFinite(raw) ? Math.abs(Math.trunc(raw)) : 0;
+    return String(min + (clamped % span));
+  };
+  for (let attempt = 0; attempt < 64; attempt += 1) {
+    let id = digit(1, 9);
+    for (let i = 1; i < 16; i += 1) id += digit(0, 9);
+    if (!taken.has(id)) return id;
+  }
+  throw new Error("could not generate a unique Trae device id");
+}
+
+/** Pre-seeded `User/globalStorage/storage.json` for a brand-new isolated Trae CN profile. */
+export function seedStorageDocument(deviceId) {
+  return `${JSON.stringify({
+    device_id: String(deviceId),
+    has_device_id_updated_to_aha: "false",
+  })}\n`;
+}
+
+/** Safe pure-ASCII directory name for a newly launched login profile inside the mirror root. */
+export function safeProfileSlotName(prefix = "account", suffix = "") {
+  const clean = (value) =>
+    String(value ?? "")
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 24);
+  const head = clean(prefix) || "account";
+  const tail = clean(suffix);
+  return tail === "" ? `login-${head}` : `login-${head}-${tail}`;
+}
+
+/**
+ * Candidate paths to the local Trae CN desktop executable, ordered by priority.
+ *
+ * Pure path generation (no filesystem access) so it stays unit-testable across
+ * Windows, macOS and Linux. Only an explicit host-side `configured` path plus
+ * well-known install locations are ever considered — never anything supplied by
+ * an HTTP client.
+ */
+export function traeExecutableCandidates({ platform = "win32", env = {}, home = "", configured = "" } = {}) {
+  const out = [];
+  const push = (value) => {
+    if (typeof value !== "string") return;
+    const trimmed = value.trim();
+    if (trimmed === "") return;
+    const key = platform === "win32" ? trimmed.replace(/[\\/]+/g, "\\").toLowerCase() : trimmed;
+    if (!out.some((existing) => (platform === "win32" ? existing.replace(/[\\/]+/g, "\\").toLowerCase() : existing) === key)) {
+      out.push(trimmed);
+    }
+  };
+  push(configured);
+  if (platform === "win32") {
+    const winJoin = (...parts) => parts.filter(Boolean).join("\\").replace(/\\+/g, "\\");
+    if (env.LOCALAPPDATA) push(winJoin(env.LOCALAPPDATA, "Programs", "Trae CN", "Trae CN.exe"));
+    if (home) push(winJoin(home, "AppData", "Local", "Programs", "Trae CN", "Trae CN.exe"));
+    if (env.ProgramFiles) push(winJoin(env.ProgramFiles, "Trae CN", "Trae CN.exe"));
+    if (env["ProgramFiles(x86)"]) push(winJoin(env["ProgramFiles(x86)"], "Trae CN", "Trae CN.exe"));
+    const pathEnv = typeof env.PATH === "string" ? env.PATH : typeof env.Path === "string" ? env.Path : "";
+    for (const entry of pathEnv.split(";")) {
+      const cleaned = entry.trim().replace(/[\\/]+$/, "");
+      if (/[\\/]trae cn[\\/]bin$/i.test(cleaned)) {
+        const parent = cleaned.replace(/[\\/]bin$/i, "");
+        push(winJoin(parent, "Trae CN.exe"));
+      }
+    }
+  } else if (platform === "darwin") {
+    push("/Applications/Trae CN.app");
+    if (home) push(`${home.replace(/\/+$/, "")}/Applications/Trae CN.app`);
+  } else {
+    push("/usr/bin/trae-cn");
+    push("/opt/Trae CN/trae-cn");
+    push("/usr/local/bin/trae-cn");
+    if (home) push(`${home.replace(/\/+$/, "")}/.local/bin/trae-cn`);
+  }
+  return out;
+}

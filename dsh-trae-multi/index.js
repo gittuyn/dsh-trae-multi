@@ -14,8 +14,9 @@
  * aggregate provider whose client spreads requests round-robin over all accounts, so
  * a single entry in the model picker also uses every account.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomInt } from "node:crypto";
+import { spawn } from "node:child_process";
 import { homedir, hostname, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import z from "@deepseek-ai/schemastery";
@@ -32,9 +33,14 @@ import {
   activeAccountOf as sharedActiveAccountOf,
   deviceIdentityConfidence,
   expiringOf as sharedExpiringOf,
+  findDeviceConflicts,
+  generateUniqueDeviceId,
   modelEconomics as sharedModelEconomics,
   planProviderRoutes,
   prefersCandidate,
+  safeProfileSlotName,
+  seedStorageDocument,
+  traeExecutableCandidates,
 } from "./lib/decisions.js";
 
 export const name = "dsh-trae-multi";
@@ -138,6 +144,12 @@ export const Config = z.object({
     .array(z.string())
     .default([])
     .description("Model ids explicitly enabled for image input; Trae-declared multimodal models stay enabled automatically."),
+  traeExecutable: z
+    .string()
+    .default("")
+    .description(
+      "Optional path to the local Trae CN executable used by one-click isolated-device login. Leave empty to auto-detect.",
+    ),
 });
 
 const PROVIDER_PREFIX = "trae-cn-";
@@ -165,7 +177,9 @@ function deviceIdentity() {
   const file = join(resolveDshHome(), ".trae-multi-device.json");
   try {
     const parsed = JSON.parse(readFileSync(file, "utf8"));
-    if (typeof parsed?.deviceId === "string" && typeof parsed?.machineId === "string") return parsed;
+    if (typeof parsed?.deviceId === "string" && typeof parsed?.machineId === "string") {
+      return { platform: process.platform, ...parsed };
+    }
   } catch {
     /* first run */
   }
@@ -178,6 +192,7 @@ function deviceIdentity() {
   const identity = {
     deviceId: createHash("sha256").update(`trae-multi-device|${seed}`).digest("hex").slice(0, 32),
     machineId: createHash("sha256").update(`trae-multi-machine|${seed}`).digest("hex").slice(0, 32),
+    platform: process.platform,
   };
   try {
     writeFileSync(file, JSON.stringify(identity), "utf8");
@@ -1903,7 +1918,7 @@ export function apply(ctx, config) {
     const stats = rotatorClient?.stats?.();
     const coolingSet = new Set(Array.isArray(stats?.cooling) ? stats.cooling : []);
     const failures = Array.isArray(status.failures) ? status.failures : [];
-    return accounts.map((account) => {
+    const base = accounts.map((account) => {
       const short = String(account.id).slice(0, 8);
       const provider = providerIdOf(account.id);
       const failure = failures.find((line) => typeof line === "string" && line.startsWith(`${short}:`));
@@ -1921,6 +1936,154 @@ export function apply(ctx, config) {
         ...(failure === undefined ? {} : { lastFailure: failure.slice(short.length + 2).slice(0, 300) }),
       };
     });
+    const conflicts = findDeviceConflicts(base);
+    return base.map((row) => {
+      const peers = conflicts.byAccountId.get(row.id);
+      return peers === undefined ? row : { ...row, deviceConflictWith: peers };
+    });
+  };
+
+  /** Locate the local Trae CN desktop executable from host config + standard OS paths. */
+  const findTraeExecutable = () => {
+    const candidates = traeExecutableCandidates({
+      platform: process.platform,
+      env: process.env,
+      home: homedir(),
+      configured: config.traeExecutable,
+    });
+    for (const candidate of candidates) {
+      try {
+        if (existsSync(candidate)) return candidate;
+      } catch {
+        /* unreadable candidate */
+      }
+    }
+    return undefined;
+  };
+
+  let lastLaunchAtMs = 0;
+
+  /**
+   * Launch Trae CN in a brand-new `--user-data-dir` profile pre-seeded with a
+   * unique 16-digit `device_id`, so signing in there never kicks any existing
+   * account offline. Watches the new profile's `storage.json` for up to 10 min
+   * and immediately imports the new login + removes any stale colliding mirror.
+   */
+  const launchIsolatedLogin = ({ accountId } = {}) => {
+    const now = Date.now();
+    if (now - lastLaunchAtMs < 5_000) {
+      const error = new Error("please wait a few seconds before launching another Trae CN login window");
+      error.statusCode = 429;
+      throw error;
+    }
+    const executable = findTraeExecutable();
+    if (executable === undefined) {
+      const error = new Error(
+        "Trae CN desktop client not found on this machine; install Trae CN or set traeExecutable in the plugin configuration",
+      );
+      error.statusCode = 404;
+      throw error;
+    }
+    const targetAccount = accountId ? accounts.find((item) => item.id === accountId) : undefined;
+    if (accountId && targetAccount === undefined) {
+      const error = new Error("unknown account");
+      error.statusCode = 404;
+      throw error;
+    }
+
+    const usedDeviceIds = new Set();
+    for (const item of identityByAccount.values()) {
+      if (typeof item?.deviceId === "string" && item.deviceId.trim() !== "") usedDeviceIds.add(item.deviceId.trim());
+    }
+    const deviceId = generateUniqueDeviceId(usedDeviceIds, (min, max) => randomInt(min, max + 1));
+    const slot = safeProfileSlotName(
+      targetAccount ? targetAccount.id.slice(0, 8) : "account",
+      `${Date.now().toString(36)}-${randomInt(1000, 9999)}`,
+    );
+    const profileDir = join(mirrorRoot(), slot);
+    const storageDir = join(profileDir, "User", "globalStorage");
+    const storageFile = join(storageDir, "storage.json");
+    mkdirSync(storageDir, { recursive: true });
+    writeFileSync(storageFile, seedStorageDocument(deviceId), { encoding: "utf8", mode: 0o600 });
+
+    const useMacOpen = process.platform === "darwin" && executable.endsWith(".app");
+    const cmd = useMacOpen ? "open" : executable;
+    const args = useMacOpen
+      ? ["-na", executable, "--args", `--user-data-dir=${profileDir}`]
+      : [`--user-data-dir=${profileDir}`];
+    const child = spawn(cmd, args, {
+      detached: true,
+      stdio: "ignore",
+      shell: false,
+      windowsHide: false,
+    });
+    child.on("error", (error) => {
+      trace(`isolated login launch failed (${error?.message ?? String(error)})`);
+    });
+    child.unref();
+    lastLaunchAtMs = now;
+    trace(
+      `launched isolated Trae CN login${targetAccount ? ` for ${targetAccount.accountName ?? targetAccount.id.slice(0, 8)}` : ""} in ${profileDir} (seeded device ${deviceId})`,
+    );
+
+    // Poll the newly created profile so the login lands within seconds instead of
+    // waiting for the 30-second periodic scan, and retire any stale colliding
+    // mirror inside mirrorRoot() once the new login is confirmed on disk.
+    const startedAt = Date.now();
+    const watchLimitMs = 10 * 60_000;
+    const timer = setInterval(() => {
+      if (stopped || Date.now() - startedAt > watchLimitMs) {
+        clearInterval(timer);
+        return;
+      }
+      try {
+        if (!existsSync(storageFile)) return;
+        const raw = trae.parseTraeStorageDocument(readFileSync(storageFile, "utf8"));
+        if (raw === undefined || raw === null) return;
+        const normalized = trae.normalizeTraeCredential(raw, REGION, "dsh");
+        if (normalized === undefined || !normalized.accessToken) return;
+        clearInterval(timer);
+        const signedId = accountIdOf(normalized);
+        const signedShort = signedId.slice(0, 8);
+        const existingConflicts = findDeviceConflicts(accountRows()).byAccountId;
+        const oldDir = profileByAccount.get(signedId);
+        const mirrorPrefix = `${normalizeForCompare(mirrorRoot())}/`;
+        if (
+          typeof oldDir === "string" &&
+          normalizeForCompare(oldDir) !== normalizeForCompare(profileDir) &&
+          normalizeForCompare(oldDir).startsWith(mirrorPrefix) &&
+          existingConflicts.has(signedId)
+        ) {
+          try {
+            rmSync(oldDir, { recursive: true, force: true });
+            trace(`removed stale colliding mirror ${oldDir} after isolated login for ${signedShort}`);
+          } catch (error) {
+            trace(`could not remove stale colliding mirror ${oldDir} (${error?.message ?? String(error)})`);
+          }
+        }
+        status.failures = (Array.isArray(status.failures) ? status.failures : []).filter(
+          (line) => typeof line !== "string" || !line.startsWith(`${signedShort}:`),
+        );
+        creditsByAccount.delete(signedId);
+        void sync().then(() => {
+          void refreshCatalog();
+          void readCredits(signedId, { force: true });
+        });
+        trace(`isolated login completed for ${normalized.accountName ?? signedShort} in ${profileDir}`);
+      } catch {
+        /* Trae may still be writing storage.json */
+      }
+    }, 3_000);
+    timer.unref?.();
+    track(() => clearInterval(timer));
+
+    return {
+      launched: true,
+      profileDir,
+      deviceId,
+      executable,
+      ...(targetAccount === undefined ? {} : { accountId: targetAccount.id, accountName: targetAccount.accountName ?? targetAccount.id.slice(0, 8) }),
+    };
   };
 
   /**
@@ -2068,11 +2231,16 @@ export function apply(ctx, config) {
     }
   };
 
-  const stateSnapshot = () => ({
+  const stateSnapshot = () => {
+    const rows = accountRows();
+    const deviceConflicts = findDeviceConflicts(rows).groups;
+    return {
     plugin: name,
     phase: status.phase,
     updatedAt: new Date().toISOString(),
     trae: { loaded: status.trae?.loaded === true, source: status.trae?.source, identity: status.trae?.identity },
+    canLaunchLogin: findTraeExecutable() !== undefined,
+    deviceConflicts,
     profileDirs: profileDirs(),
     // Every directory the scanner looked at, so the page can show "found 2 of 3"
     // instead of hiding why a login the user expects is absent.
@@ -2088,7 +2256,7 @@ export function apply(ctx, config) {
     // Who serves right now and why, plus the expiry buckets the page draws.
     activeAccount: activeAccount(),
     creditWindows: { oneDay: CREDIT_WINDOWS_MS[0], threeDays: CREDIT_WINDOWS_MS[1] },
-    accounts: accountRows().map((row) => {
+    accounts: rows.map((row) => {
       const reading = creditsByAccount.get(row.id);
       return {
         ...row,
@@ -2170,7 +2338,8 @@ export function apply(ctx, config) {
     failures: Array.isArray(status.failures) ? status.failures : [],
     lastError: status.lastError,
     selfTest: status.selfTest,
-  });
+    };
+  };
 
   /**
    * The settings page's data channel.
@@ -2598,6 +2767,22 @@ export function apply(ctx, config) {
             ? graph.entries.find((entry) => entry?.id === "dsh-trae-multi")
             : undefined;
           sendJson(res, 200, { self: row ?? null, entries: Array.isArray(graph?.entries) ? graph.entries.map((entry) => entry?.id) : [] });
+        }),
+      },
+      {
+        kind: "exact",
+        path: `${base}/launch-login`,
+        handler: guard(async (req, res) => {
+          if (req.method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+          const body = await readJsonBody(req);
+          const accountId = typeof body?.accountId === "string" ? body.accountId.trim() : "";
+          try {
+            const outcome = launchIsolatedLogin({ accountId: accountId === "" ? undefined : accountId });
+            sendJson(res, 200, { ...outcome, state: stateSnapshot() });
+          } catch (error) {
+            const code = typeof error?.statusCode === "number" ? error.statusCode : 500;
+            sendJson(res, code, { error: error?.message ?? String(error) });
+          }
         }),
       },
       {

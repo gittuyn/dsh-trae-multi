@@ -3,6 +3,26 @@
 Every release, newest first. Versions follow the plugin's own `package.json`; the
 repository tags are `v<version>`.
 
+## v0.13.0 — one-click isolated-device login and same-device conflict detection
+
+- **Added: one-click isolated-device login / re-login.** Clicking **Sign in new
+  account** (or **Re-login isolated** on a conflicted/failed account row) now
+  creates a brand-new profile under `$DSH_HOME/trae-multi/profiles/`, pre-seeds
+  `User/globalStorage/storage.json` with a fresh, non-colliding 16-digit
+  `device_id`, and launches the local Trae CN desktop client with
+  `--user-data-dir=<new profile>` automatically (no manual PowerShell required).
+  Once sign-in finishes, a fast watcher imports the account within seconds,
+  clears stale failures, refreshes credits, and removes any obsolete colliding
+  mirror inside the plugin's profile root. Added optional `traeExecutable`
+  plugin config for custom install locations.
+- **Added: same-device conflict detection.** When two or more accounts share the
+  same `deviceId` (which causes Trae CN to revoke the older session with `401
+  code 1001`), the settings page now surfaces a top-level conflict banner and a
+  per-row **Shared device** badge naming the colliding sibling account(s), along
+  with a one-click **Re-login isolated** action.
+- **Fixed:** fallback `deviceIdentity()` now includes `platform: process.platform`
+  so `x-device-type` is never serialized as `undefined`.
+
 ## v0.12.2 — per-account test probes work with the default single picker entry
 
 - **Fixed:** clicking **Test** or **Test all** failed with `HTTP 0 · trae shim
