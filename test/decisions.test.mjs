@@ -22,6 +22,7 @@ import {
   providerIdOf,
   rankAccounts,
   safeProfileSlotName,
+  sanitizedTraeLaunchEnv,
   seedStorageDocument,
   traeExecutableCandidates,
 } from "../dsh-trae-multi/lib/decisions.js";
@@ -469,6 +470,24 @@ ok("PATH Trae CN\\bin parent executable is discovered", winCandidates.includes("
 
 const macCandidates = traeExecutableCandidates({ platform: "darwin", home: "/Users/tony" });
 eq("macOS checks /Applications/Trae CN.app first", macCandidates[0], "/Applications/Trae CN.app");
+
+const cleanEnv = sanitizedTraeLaunchEnv({
+  PATH: "C:\\Windows",
+  LOCALAPPDATA: "C:\\Users\\Tony\\AppData\\Local",
+  ELECTRON_RUN_AS_NODE: "1",
+  electron_no_asar: "1",
+  NODE_OPTIONS: "--max-old-space-size=4096",
+  NODE_PATH: "C:\\foo",
+  VSCODE_IPC_HOOK: "\\\\.\\pipe\\x",
+  CHROME_CRASHPAD_PIPE_NAME: "pipe",
+  CUSTOM_OK: "keep",
+});
+eq("sanitized env strips ELECTRON_RUN_AS_NODE", "ELECTRON_RUN_AS_NODE" in cleanEnv, false);
+eq("sanitized env strips lowercase electron_*", "electron_no_asar" in cleanEnv, false);
+eq("sanitized env strips NODE_OPTIONS", "NODE_OPTIONS" in cleanEnv, false);
+eq("sanitized env strips VSCODE_*", "VSCODE_IPC_HOOK" in cleanEnv, false);
+eq("sanitized env keeps normal OS vars", cleanEnv.LOCALAPPDATA, "C:\\Users\\Tony\\AppData\\Local");
+eq("sanitized env keeps unrelated vars", cleanEnv.CUSTOM_OK, "keep");
 
 // ---------------------------------------------------------------------------
 console.log(`\n${checks} checks, ${failures} failure(s)`);

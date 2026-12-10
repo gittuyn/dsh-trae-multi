@@ -16,7 +16,7 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomInt } from "node:crypto";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { homedir, hostname, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import z from "@deepseek-ai/schemastery";
@@ -39,6 +39,7 @@ import {
   planProviderRoutes,
   prefersCandidate,
   safeProfileSlotName,
+  sanitizedTraeLaunchEnv,
   seedStorageDocument,
   traeExecutableCandidates,
 } from "./lib/decisions.js";
@@ -1943,7 +1944,7 @@ export function apply(ctx, config) {
     });
   };
 
-  /** Locate the local Trae CN desktop executable from host config + standard OS paths. */
+  /** Locate the local Trae CN desktop executable from host config + standard OS paths (+ Windows registry fallback). */
   const findTraeExecutable = () => {
     const candidates = traeExecutableCandidates({
       platform: process.platform,
@@ -1958,6 +1959,26 @@ export function apply(ctx, config) {
         /* unreadable candidate */
       }
     }
+    if (process.platform === "win32") {
+      for (const hive of [
+        "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+        "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+      ]) {
+        try {
+          const output = execFileSync("reg", ["query", hive, "/s", "/f", "Trae CN.exe", "/d"], {
+            encoding: "utf8",
+            timeout: 2_500,
+            windowsHide: true,
+          });
+          for (const match of output.matchAll(/REG_SZ\s+([^\r\n]+Trae CN\.exe)/gi)) {
+            const candidate = match[1].trim().replace(/^"|"$/g, "");
+            if (candidate !== "" && existsSync(candidate)) return candidate;
+          }
+        } catch {
+          /* registry key absent or reg unavailable */
+        }
+      }
+    }
     return undefined;
   };
 
@@ -1966,10 +1987,10 @@ export function apply(ctx, config) {
   /**
    * Launch Trae CN in a brand-new `--user-data-dir` profile pre-seeded with a
    * unique 16-digit `device_id`, so signing in there never kicks any existing
-   * account offline. Watches the new profile's `storage.json` for up to 10 min
-   * and immediately imports the new login + removes any stale colliding mirror.
+   * account offline. Strips `ELECTRON_*` / `NODE_OPTIONS` so the Electron child
+   * opens as a real GUI window instead of inheriting `ELECTRON_RUN_AS_NODE=1`.
    */
-  const launchIsolatedLogin = ({ accountId } = {}) => {
+  const launchIsolatedLogin = async ({ accountId } = {}) => {
     const now = Date.now();
     if (now - lastLaunchAtMs < 5_000) {
       const error = new Error("please wait a few seconds before launching another Trae CN login window");
@@ -2009,21 +2030,62 @@ export function apply(ctx, config) {
     const useMacOpen = process.platform === "darwin" && executable.endsWith(".app");
     const cmd = useMacOpen ? "open" : executable;
     const args = useMacOpen
-      ? ["-na", executable, "--args", `--user-data-dir=${profileDir}`]
-      : [`--user-data-dir=${profileDir}`];
+      ? ["-na", executable, "--args", `--user-data-dir=${profileDir}`, "--new-window"]
+      : [`--user-data-dir=${profileDir}`, "--new-window"];
     const child = spawn(cmd, args, {
       detached: true,
-      stdio: "ignore",
+      env: sanitizedTraeLaunchEnv(process.env),
+      stdio: ["ignore", "ignore", "pipe"],
       shell: false,
       windowsHide: false,
     });
-    child.on("error", (error) => {
-      trace(`isolated login launch failed (${error?.message ?? String(error)})`);
+    let stderrText = "";
+    child.stderr?.on("data", (chunk) => {
+      if (stderrText.length < 2048) stderrText += String(chunk);
     });
+    // Wait briefly so an immediate spawn error or non-zero crash surfaces to the
+    // settings page instead of silently reporting success.
+    await new Promise((resolve, reject) => {
+      let settled = false;
+      const done = (fn) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(probeTimer);
+        fn();
+      };
+      const probeTimer = setTimeout(() => done(resolve), 800);
+      probeTimer.unref?.();
+      child.once("error", (error) => {
+        done(() => reject(new Error(`failed to launch Trae CN (${error?.message ?? String(error)})`)));
+      });
+      child.once("exit", (code, signal) => {
+        if (code === 0) {
+          done(resolve);
+          return;
+        }
+        const detail = stderrText.replace(/\s+/g, " ").trim().slice(0, 300);
+        done(() =>
+          reject(
+            new Error(
+              `Trae CN exited immediately (${signal ? `signal ${signal}` : `code ${code}`})${detail ? `: ${detail}` : ""}`,
+            ),
+          ),
+        );
+      });
+    }).catch((error) => {
+      try {
+        rmSync(profileDir, { recursive: true, force: true });
+      } catch {
+        /* best effort */
+      }
+      trace(`isolated login launch failed: ${error?.message ?? String(error)}`);
+      throw error;
+    });
+    child.stderr?.destroy();
     child.unref();
     lastLaunchAtMs = now;
     trace(
-      `launched isolated Trae CN login${targetAccount ? ` for ${targetAccount.accountName ?? targetAccount.id.slice(0, 8)}` : ""} in ${profileDir} (seeded device ${deviceId})`,
+      `launched isolated Trae CN login${targetAccount ? ` for ${targetAccount.accountName ?? targetAccount.id.slice(0, 8)}` : ""} in ${profileDir} (seeded device ${deviceId}, pid ${child.pid ?? "?"})`,
     );
 
     // Poll the newly created profile so the login lands within seconds instead of
@@ -2777,7 +2839,7 @@ export function apply(ctx, config) {
           const body = await readJsonBody(req);
           const accountId = typeof body?.accountId === "string" ? body.accountId.trim() : "";
           try {
-            const outcome = launchIsolatedLogin({ accountId: accountId === "" ? undefined : accountId });
+            const outcome = await launchIsolatedLogin({ accountId: accountId === "" ? undefined : accountId });
             sendJson(res, 200, { ...outcome, state: stateSnapshot() });
           } catch (error) {
             const code = typeof error?.statusCode === "number" ? error.statusCode : 500;

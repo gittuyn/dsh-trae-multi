@@ -456,3 +456,26 @@ export function traeExecutableCandidates({ platform = "win32", env = {}, home = 
   }
   return out;
 }
+
+/**
+ * Strip Electron / Node / VS Code host environment variables before spawning
+ * the Trae CN desktop client.
+ *
+ * DeepSeek Harness is itself an Electron app whose plugin host frequently runs
+ * with `ELECTRON_RUN_AS_NODE=1` (and related `ELECTRON_*` / `NODE_OPTIONS` /
+ * `VSCODE_*` variables). Inheriting `ELECTRON_RUN_AS_NODE=1` makes `Trae CN.exe`
+ * boot as a headless Node binary, reject `--user-data-dir=...` with exit code 9,
+ * and exit without ever opening a window.
+ */
+export function sanitizedTraeLaunchEnv(env = {}) {
+  const out = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined) continue;
+    if (/^ELECTRON_/i.test(key)) continue;
+    if (/^VSCODE_/i.test(key)) continue;
+    if (/^NODE_(OPTIONS|PATH|CHANNEL_|INSPECT)/i.test(key)) continue;
+    if (/^CHROME_CRASHPAD_PIPE_NAME$/i.test(key)) continue;
+    out[key] = value;
+  }
+  return out;
+}

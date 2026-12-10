@@ -3,6 +3,18 @@
 Every release, newest first. Versions follow the plugin's own `package.json`; the
 repository tags are `v<version>`.
 
+## v0.13.1 — strip Electron host env vars when launching Trae CN
+
+- **Fixed:** clicking **Sign in new account** or **Re-login isolated** failed to
+  open a Trae CN window when launched from DeepSeek Harness's Electron host
+  because `Trae CN.exe` inherited `ELECTRON_RUN_AS_NODE=1` (exiting immediately
+  with `code 9: bad option: --user-data-dir=...`). `sanitizedTraeLaunchEnv()`
+  now strips `ELECTRON_*`, `VSCODE_*`, `NODE_OPTIONS`, `NODE_PATH` and
+  `CHROME_CRASHPAD_PIPE_NAME`, passes `--new-window`, adds a Windows uninstall
+  registry fallback for custom Trae CN install paths, and waits 800 ms so any
+  immediate launch failure surfaces with its exit code and stderr instead of
+  silently reporting success.
+
 ## v0.13.0 — one-click isolated-device login and same-device conflict detection
 
 - **Added: one-click isolated-device login / re-login.** Clicking **Sign in new
