@@ -3,6 +3,14 @@
 Every release, newest first. Versions follow the plugin's own `package.json`; the
 repository tags are `v<version>`.
 
+## v0.13.2 — prevent EPIPE crash in spawned Trae CN main process
+
+- **Fixed:** `launchIsolatedLogin()` piped `stderr` during the 800 ms startup
+  probe and then destroyed the read end, causing Trae CN's Electron main process
+  to throw `Error: EPIPE: broken pipe, write` when emitting startup
+  `DeprecationWarning` lines. Spawned Trae CN processes now use `stdio: "ignore"`
+  (`NUL` / `/dev/null`) while keeping the 800 ms immediate-exit health check.
+
 ## v0.13.1 — strip Electron host env vars when launching Trae CN
 
 - **Fixed:** clicking **Sign in new account** or **Re-login isolated** failed to

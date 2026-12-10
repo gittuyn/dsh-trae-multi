@@ -2032,16 +2032,16 @@ export function apply(ctx, config) {
     const args = useMacOpen
       ? ["-na", executable, "--args", `--user-data-dir=${profileDir}`, "--new-window"]
       : [`--user-data-dir=${profileDir}`, "--new-window"];
+    // Use "ignore" (NUL / /dev/null), NEVER a pipe that gets closed later:
+    // Trae CN's Electron main process writes DeprecationWarnings to stderr after
+    // startup and crashes with `Error: EPIPE: broken pipe, write` if stderr's
+    // read end is destroyed while it is still running.
     const child = spawn(cmd, args, {
       detached: true,
       env: sanitizedTraeLaunchEnv(process.env),
-      stdio: ["ignore", "ignore", "pipe"],
+      stdio: "ignore",
       shell: false,
       windowsHide: false,
-    });
-    let stderrText = "";
-    child.stderr?.on("data", (chunk) => {
-      if (stderrText.length < 2048) stderrText += String(chunk);
     });
     // Wait briefly so an immediate spawn error or non-zero crash surfaces to the
     // settings page instead of silently reporting success.
@@ -2063,12 +2063,9 @@ export function apply(ctx, config) {
           done(resolve);
           return;
         }
-        const detail = stderrText.replace(/\s+/g, " ").trim().slice(0, 300);
         done(() =>
           reject(
-            new Error(
-              `Trae CN exited immediately (${signal ? `signal ${signal}` : `code ${code}`})${detail ? `: ${detail}` : ""}`,
-            ),
+            new Error(`Trae CN exited immediately (${signal ? `signal ${signal}` : `code ${code}`})`),
           ),
         );
       });
@@ -2081,7 +2078,6 @@ export function apply(ctx, config) {
       trace(`isolated login launch failed: ${error?.message ?? String(error)}`);
       throw error;
     });
-    child.stderr?.destroy();
     child.unref();
     lastLaunchAtMs = now;
     trace(
