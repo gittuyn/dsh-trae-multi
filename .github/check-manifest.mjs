@@ -44,6 +44,7 @@ for (const [key, value] of Object.entries(pkg.exports ?? {})) {
 
 // files[]
 for (const entry of pkg.files ?? []) {
+  if (typeof entry !== "string" || entry.startsWith("!")) continue;
   check(`files[] entry exists: ${entry}`, existsSync(join(pkgDir, entry)), join(pkgDir, entry));
 }
 

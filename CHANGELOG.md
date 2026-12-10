@@ -3,7 +3,17 @@
 Every release, newest first. Versions follow the plugin's own `package.json`; the
 repository tags are `v<version>`.
 
-## v0.12.0 — the copy that can refresh wins
+## v0.12.1 — green CI and prebuilt release tarball
+
+- **Fixed:** `.github/check-manifest.mjs` treated negation patterns in
+  `package.json`'s `files[]` (such as `!lib/*.bak-*`) as literal paths on disk,
+  causing the `verify` CI workflow to fail on `v0.12.0`. Negation entries are now
+  skipped during existence checks.
+- **Release packaging:** GitHub Releases now ship a version-free prebuilt
+  `dsh-trae-multi.tgz` archive alongside the tag so `dsh-market` can install and
+  track updates directly from releases.
+
+## v0.12.0 — standalone bundle, model options, and refresh-first dedup
 
 - **Fixed: duplicate logins were settled by the wrong signal.** When one account
   was signed in on several copies (the client install plus the plugin's mirror),
@@ -26,9 +36,6 @@ repository tags are `v<version>`.
   pass. Paths are now compared with folded separators and case.
 - **Changed:** the skip reasons for duplicate logins now name the winning copy's
   refreshability and identity quality instead of "lives longer".
-
-## Unreleased
-
 - **Model options:** per-model reasoning-effort and context-window selectors on the
   Models tab. Choices are validated against capabilities advertised by Trae's own
   model API, persisted in `.trae-multi-preferences.cn.json`, and sent through the
