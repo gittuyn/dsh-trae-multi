@@ -3,6 +3,21 @@
 Every release, newest first. Versions follow the plugin's own `package.json`; the
 repository tags are `v<version>`.
 
+## v0.12.2 — per-account test probes work with the default single picker entry
+
+- **Fixed:** clicking **Test** or **Test all** failed with `HTTP 0 · trae shim
+  has no route named trae-cn-<short>` under the default config (`perAccount:
+  false, aggregate: true`), and then marked every account in the pool as failed.
+  `planProviderRoutes()` now separates loopback shim routes from Host
+  model-picker providers: every account stays mounted on the local shim so
+  per-account probes always reach that exact account, while the model picker
+  still shows only the single `Trae CN` aggregate entry unless `perAccount` is
+  enabled.
+- **Fixed:** `/plugins/dsh-trae-multi/test` now records `result.error` when a
+  probe throws before receiving an HTTP response (instead of a bare `HTTP 0`),
+  and `RotatingClient` clears any stale failure badge for an account as soon as
+  it successfully serves a real chat request.
+
 ## v0.12.1 — green CI and prebuilt release tarball
 
 - **Fixed:** `.github/check-manifest.mjs` treated negation patterns in

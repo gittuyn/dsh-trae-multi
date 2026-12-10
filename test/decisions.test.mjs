@@ -15,6 +15,7 @@ import {
   isOfficialModel,
   modelEconomics,
   modelSource,
+  planProviderRoutes,
   prefersCandidate,
   providerIdOf,
   rankAccounts,
@@ -332,6 +333,73 @@ eq(
   prefersCandidate({ confidence: "unique", refreshable: true }, { confidence: "unique", refreshable: true }),
   false,
 );
+
+// ---------------------------------------------------------------------------
+console.log("\n# shim routes vs registered Host providers");
+// ---------------------------------------------------------------------------
+const acctRouteA = { label: "trae-cn-4b8b948d", client: "a" };
+const acctRouteB = { label: "trae-cn-fab37cc7", client: "b" };
+const aggRoute = { label: "trae-multi-cn", client: "rotator" };
+
+const defaultPlan = planProviderRoutes({
+  accountRoutes: [acctRouteA, acctRouteB],
+  aggregateRoute: aggRoute,
+  perAccount: false,
+  aggregate: true,
+});
+eq(
+  "default config mounts every account and the aggregate route on the shim for probing",
+  defaultPlan.shimRoutes.map((r) => r.label),
+  ["trae-cn-4b8b948d", "trae-cn-fab37cc7", "trae-multi-cn"],
+);
+eq(
+  "default config registers only the aggregate provider with the Host picker",
+  defaultPlan.providerRoutes.map((r) => r.label),
+  ["trae-multi-cn"],
+);
+
+const perAccountPlan = planProviderRoutes({
+  accountRoutes: [acctRouteA, acctRouteB],
+  aggregateRoute: aggRoute,
+  perAccount: true,
+  aggregate: true,
+});
+eq(
+  "perAccount=true exposes per-account and aggregate providers",
+  perAccountPlan.providerRoutes.map((r) => r.label),
+  ["trae-cn-4b8b948d", "trae-cn-fab37cc7", "trae-multi-cn"],
+);
+eq(
+  "perAccount=true keeps every route on the shim",
+  perAccountPlan.shimRoutes.map((r) => r.label),
+  ["trae-cn-4b8b948d", "trae-cn-fab37cc7", "trae-multi-cn"],
+);
+
+const perAccountOnlyPlan = planProviderRoutes({
+  accountRoutes: [acctRouteA, acctRouteB],
+  aggregateRoute: undefined,
+  perAccount: true,
+  aggregate: false,
+});
+eq(
+  "aggregate=false mounts only per-account routes",
+  perAccountOnlyPlan.shimRoutes.map((r) => r.label),
+  ["trae-cn-4b8b948d", "trae-cn-fab37cc7"],
+);
+eq(
+  "aggregate=false registers only per-account providers",
+  perAccountOnlyPlan.providerRoutes.map((r) => r.label),
+  ["trae-cn-4b8b948d", "trae-cn-fab37cc7"],
+);
+
+const disabledPlan = planProviderRoutes({
+  accountRoutes: [acctRouteA, acctRouteB],
+  aggregateRoute: aggRoute,
+  perAccount: false,
+  aggregate: false,
+});
+eq("both disabled starts no shim routes", disabledPlan.shimRoutes, []);
+eq("both disabled registers no Host providers", disabledPlan.providerRoutes, []);
 
 // ---------------------------------------------------------------------------
 console.log(`\n${checks} checks, ${failures} failure(s)`);

@@ -308,3 +308,23 @@ export function identityRank(confidence) {
   if (confidence === "legacy") return 1;
   return 0;
 }
+
+/**
+ * Separate the loopback shim routes from the Host model-picker providers.
+ *
+ * Per-account Host entries are off by default so the pickers stay to one
+ * `Trae CN` entry, but the settings page's Test / Test All buttons still probe
+ * each account directly by its `trae-cn-<short>` route. Keeping every account
+ * mounted on the loopback shim — while only registering `providerRoutes` with
+ * the Host — lets per-account probes reach the exact account without exposing
+ * extra picker entries.
+ */
+export function planProviderRoutes({ accountRoutes = [], aggregateRoute, perAccount = false, aggregate = true }) {
+  const providerRoutes = [];
+  if (perAccount === true) providerRoutes.push(...accountRoutes);
+  if (aggregate && aggregateRoute !== undefined) providerRoutes.push(aggregateRoute);
+  if (providerRoutes.length === 0) return { shimRoutes: [], providerRoutes: [] };
+  const shimRoutes = [...accountRoutes];
+  if (aggregate && aggregateRoute !== undefined) shimRoutes.push(aggregateRoute);
+  return { shimRoutes, providerRoutes };
+}

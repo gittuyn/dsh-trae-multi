@@ -33,6 +33,7 @@ import {
   deviceIdentityConfidence,
   expiringOf as sharedExpiringOf,
   modelEconomics as sharedModelEconomics,
+  planProviderRoutes,
   prefersCandidate,
 } from "./lib/decisions.js";
 
@@ -259,6 +260,8 @@ class RotatingClient {
     this.rank = typeof options.rank === "function" ? options.rank : () => ({});
     /** Who actually answered last; the page and the composer pill both show it. */
     this.lastServed = undefined;
+    /** Optional hook invoked when an account serves a request successfully. */
+    this.onSuccess = typeof options.onSuccess === "function" ? options.onSuccess : undefined;
   }
 
   /** The account this request should try first. */
@@ -342,6 +345,11 @@ class RotatingClient {
         this.cooledUntil.delete(entry.label);
         this.lastServed = entry.accountId;
         this.record(entry, true);
+        try {
+          this.onSuccess?.(entry.accountId);
+        } catch {
+          /* best effort */
+        }
         return result;
       }
       if (HEALTHY_FAILURE_KINDS.has(result?.kind)) {
@@ -1733,7 +1741,7 @@ export function apply(ctx, config) {
       return;
     }
 
-    const routes = [];
+    const accountRoutes = [];
     const clientsByAccount = new Map();
     for (const account of accounts) {
       const short = account.id.slice(0, 8);
@@ -1746,12 +1754,19 @@ export function apply(ctx, config) {
         trace(`[${short}] ${message} ${detail === undefined ? "" : JSON.stringify(detail)}`),
       );
       clientsByAccount.set(account.id, bridge);
-      // Off by default: the pickers carry ONE Trae CN entry. Per-account entries
-      // remain available as an explicit opt-in for people who want to hand-pick a
-      // billing account per conversation.
-      if (config.perAccount === true) routes.push({ label: providerIdOf(account.id), client: bridge });
+      accountRoutes.push({ label: providerIdOf(account.id), client: bridge });
     }
+    const clearFailureFor = (accountId) => {
+      const short = String(accountId).slice(0, 8);
+      const before = Array.isArray(status.failures) ? status.failures : [];
+      const after = before.filter((line) => typeof line !== "string" || !line.startsWith(`${short}:`));
+      if (after.length !== before.length) {
+        status.failures = after;
+        persist();
+      }
+    };
     let rotator;
+    let aggregateRoute;
     if (config.aggregate) {
       rotator = new RotatingClient(
         [...clientsByAccount.entries()].map(([accountId, client]) => ({
@@ -1762,14 +1777,24 @@ export function apply(ctx, config) {
         {
           preferred: () => chosenAccountId(),
           rank: () => creditRanking(),
+          onSuccess: clearFailureFor,
         },
       );
       // Try to have a balance in hand before the first request, so automatic
       // selection is not blind on a cold start. Never blocks provider registration.
       void warmCredits();
-      routes.push({ label: AGGREGATE_PROVIDER, client: rotator });
+      aggregateRoute = { label: AGGREGATE_PROVIDER, client: rotator };
     }
-    if (routes.length === 0) {
+    // Off by default: the pickers carry ONE Trae CN entry. Per-account routes
+    // still stay mounted on the loopback shim so /test ("测试" / "全部测试") can
+    // probe each account directly even when perAccount is false.
+    const { shimRoutes, providerRoutes } = planProviderRoutes({
+      accountRoutes,
+      aggregateRoute,
+      perAccount: config.perAccount === true,
+      aggregate: Boolean(config.aggregate),
+    });
+    if (providerRoutes.length === 0) {
       trace("both perAccount and aggregate are disabled; nothing registered");
       status.phase = "disabled";
       persist();
@@ -1777,7 +1802,7 @@ export function apply(ctx, config) {
     }
 
     rotatorClient = rotator;
-    shim = trae.createTraeShim({ catalog, routes, logger: ctx.logger });
+    shim = trae.createTraeShim({ catalog, routes: shimRoutes, logger: ctx.logger });
     await shim.ready;
     if (stopped) {
       shim.close();
@@ -1786,7 +1811,7 @@ export function apply(ctx, config) {
     }
 
     const entries = [];
-    for (const route of routes) {
+    for (const route of providerRoutes) {
       const displayName =
         route.label === AGGREGATE_PROVIDER
           ? `Trae CN (${accounts.length})`
@@ -2586,7 +2611,11 @@ export function apply(ctx, config) {
           const account = accounts.find((item) => item.id === accountId);
           if (account === undefined) return sendJson(res, 404, { error: "unknown account" });
           const result = await probeProvider(providerIdOf(account.id), body?.content);
-          trace(`probe ${accountId.slice(0, 8)} -> ${result.status} in ${result.ms ?? "?"}ms`);
+          trace(
+            `probe ${accountId.slice(0, 8)} -> ${result.status} in ${result.ms ?? "?"}ms${
+              result.error ? ` (${result.error})` : ""
+            }`,
+          );
           // A manual probe is the strongest evidence the page can get, so let it
           // overwrite the row's verdict: the pill then shows what the last real
           // request saw instead of an unrelated catalog-discovery failure.
@@ -2597,7 +2626,7 @@ export function apply(ctx, config) {
           if (result.ok === true) {
             status.failures = others;
           } else {
-            const detail = String(result.bodyHead ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+            const detail = String(result.error ?? result.bodyHead ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
             status.failures = [...others, `${short}: HTTP ${result.status} ${detail}`.trim()];
           }
           persist();
