@@ -438,16 +438,16 @@ console.log("\n# isolated login profile seeding and executable discovery");
 let seq = 0;
 const deterministicDid = generateUniqueDeviceId([], () => (seq += 1));
 eq("generated device id is 16 digits", deterministicDid.length, 16);
-ok("generated device id is numeric with non-zero first digit", /^[1-9]\d{15}$/.test(deterministicDid));
+ok("generated device id is 16-digit numeric in the 1... range", /^1\d{15}$/.test(deterministicDid));
 
 // Collision avoidance: first generated candidate collides, second succeeds.
 let attemptIndex = 0;
-const avoided = generateUniqueDeviceId(["2222222222222222"], (min) => {
-  const firstBatch = attemptIndex < 16;
+const avoided = generateUniqueDeviceId(["1222222222222222"], () => {
+  const firstBatch = attemptIndex < 15;
   attemptIndex += 1;
-  return firstBatch ? (min === 1 ? 1 : 2) : (min === 1 ? 3 : 4);
+  return firstBatch ? 2 : 4;
 });
-ok("collision is skipped for a fresh device id", avoided !== "2222222222222222" && /^[1-9]\d{15}$/.test(avoided));
+ok("collision is skipped for a fresh 1... device id", avoided !== "1222222222222222" && /^1\d{15}$/.test(avoided));
 
 const seeded = JSON.parse(seedStorageDocument("1893271566521547"));
 eq("seeded storage sets device_id", seeded.device_id, "1893271566521547");

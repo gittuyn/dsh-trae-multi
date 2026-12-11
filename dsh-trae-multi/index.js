@@ -1933,12 +1933,15 @@ export function apply(ctx, config) {
       const short = String(account.id).slice(0, 8);
       const provider = providerIdOf(account.id);
       const failure = failures.find((line) => typeof line === "string" && line.startsWith(`${short}:`));
+      const deviceId = identityByAccount.get(account.id)?.deviceId;
+      const invalidDevice = typeof deviceId === "string" && deviceId !== "" && !/^\d+$/.test(deviceId);
       return {
         id: account.id,
         short,
         name: account.accountName ?? short,
         provider,
-        deviceId: identityByAccount.get(account.id)?.deviceId,
+        deviceId,
+        ...(invalidDevice ? { invalidDevice: true } : {}),
         profileDir: profileByAccount.get(account.id),
         cooling: coolingSet.has(provider),
         ...(account.tokenExpiresAtMs === undefined
@@ -2115,18 +2118,20 @@ export function apply(ctx, config) {
         const signedShort = signedId.slice(0, 8);
         const existingConflicts = findDeviceConflicts(accountRows()).byAccountId;
         const oldDir = profileByAccount.get(signedId);
+        const oldDeviceId = identityByAccount.get(signedId)?.deviceId;
+        const oldInvalid = typeof oldDeviceId === "string" && oldDeviceId !== "" && !/^\d+$/.test(oldDeviceId);
         const mirrorPrefix = `${normalizeForCompare(mirrorRoot())}/`;
         if (
           typeof oldDir === "string" &&
           normalizeForCompare(oldDir) !== normalizeForCompare(profileDir) &&
           normalizeForCompare(oldDir).startsWith(mirrorPrefix) &&
-          existingConflicts.has(signedId)
+          (existingConflicts.has(signedId) || oldInvalid || targetAccount?.id === signedId)
         ) {
           try {
             rmSync(oldDir, { recursive: true, force: true });
-            trace(`removed stale colliding mirror ${oldDir} after isolated login for ${signedShort}`);
+            trace(`removed superseded mirror ${oldDir} after isolated login for ${signedShort}`);
           } catch (error) {
-            trace(`could not remove stale colliding mirror ${oldDir} (${error?.message ?? String(error)})`);
+            trace(`could not remove superseded mirror ${oldDir} (${error?.message ?? String(error)})`);
           }
         }
         status.failures = (Array.isArray(status.failures) ? status.failures : []).filter(

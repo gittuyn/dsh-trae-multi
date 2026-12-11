@@ -366,11 +366,13 @@ export function findDeviceConflicts(rows = []) {
 }
 
 /**
- * Generate a fresh 16-digit numeric Trae device id that does not collide with
- * any existing account's device id.
+ * Generate a fresh 16-digit numeric Trae device id in the `1...` range that
+ * does not collide with any existing account's device id.
  *
- * The first digit is always 1..9 so the id has no leading zero and matches the
- * 16-digit numeric format Trae CN accepts when pre-seeding a new profile.
+ * Measured across live Trae CN accounts: 16-digit ids in the `1...` range
+ * (`1494...`, `1773...`, `1893...`) are accepted by `llm_utils_chat`, while
+ * high-leading-digit ids (`5925...`, `7693...`) and UUID fallbacks trigger
+ * persistent `4011` throttles on the SOLO route.
  */
 export function generateUniqueDeviceId(existingIds = [], nextDigit = () => Math.floor(Math.random() * 10)) {
   const taken = new Set(
@@ -383,7 +385,7 @@ export function generateUniqueDeviceId(existingIds = [], nextDigit = () => Math.
     return String(min + (clamped % span));
   };
   for (let attempt = 0; attempt < 64; attempt += 1) {
-    let id = digit(1, 9);
+    let id = "1";
     for (let i = 1; i < 16; i += 1) id += digit(0, 9);
     if (!taken.has(id)) return id;
   }

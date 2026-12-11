@@ -153,6 +153,8 @@ window.__ModuleLoader__.load({
       "label.deviceConflictBanner": "检测到同设备号冲突",
       "label.deviceConflictHint": "共用同一设备号，Trae CN 服务端会互踢导致 401。请对失效账号点击「独立设备重登」。",
       "label.deviceConflictRow": "与以下账号共用同一设备号（会被互踢）",
+      "label.invalidDevice": "设备号异常",
+      "label.invalidDeviceHint": "当前设备号为回退 UUID（非独立数字设备号，无法续期且易触发 4011），请点击「独立设备重登」。",
       "label.models": "模型",
       "label.modelsHint":
         "勾选要在模型选择器里出现的模型。全部勾选等于不过滤；全部取消等于一个都不提供。改完立刻生效，不需要重启。",
@@ -376,6 +378,8 @@ window.__ModuleLoader__.load({
       "label.deviceConflictBanner": "Shared device id detected",
       "label.deviceConflictHint": "share one device id; Trae CN revokes the older session (401). Click Re-login isolated on the affected account.",
       "label.deviceConflictRow": "Shares a device id with (sessions revoke each other)",
+      "label.invalidDevice": "Invalid device id",
+      "label.invalidDeviceHint": "Fallback UUID device id (cannot refresh and often triggers 4011). Click Re-login isolated to assign a dedicated numeric device id.",
       "label.models": "Models",
       "label.modelsHint":
         "Tick the models the model picker should offer. Everything ticked means no filter; nothing ticked means nothing is offered. Takes effect immediately, no restart.",
@@ -1207,10 +1211,11 @@ window.__ModuleLoader__.load({
               const checkinRow = checkinOf(account.id);
               const conflictPeers = Array.isArray(account.deviceConflictWith) ? account.deviceConflictWith : [];
               const hasConflict = conflictPeers.length > 0;
+              const hasInvalidDevice = account.invalidDevice === true;
               const isRateLimited =
                 typeof account.lastFailure === "string" &&
                 (/^HTTP 429\b/i.test(account.lastFailure) || account.lastFailure.includes("soft_rate"));
-              const tone = account.cooling ? "warn" : account.lastFailure ? "bad" : hasConflict ? "warn" : "ok";
+              const tone = account.cooling ? "warn" : account.lastFailure ? "bad" : hasConflict || hasInvalidDevice ? "warn" : "ok";
               const statusText = account.cooling ? t("label.cooling") : account.lastFailure ? t("label.failed") : t("label.ok");
               const left = remaining(account.tokenExpiresAt);
               const tokenLine = formatWhen(account.tokenExpiresAt);
@@ -1251,6 +1256,17 @@ window.__ModuleLoader__.load({
                         t("label.deviceConflict"),
                       )
                     : null,
+                  hasInvalidDevice
+                    ? h(
+                        "span",
+                        {
+                          className: "dtm-pill dtm-pill-bad",
+                          title: t("label.invalidDeviceHint"),
+                        },
+                        h("i", { className: "dtm-dot" }),
+                        t("label.invalidDevice"),
+                      )
+                    : null,
                   h(
                     "button",
                     {
@@ -1265,12 +1281,13 @@ window.__ModuleLoader__.load({
                   h(
                     "div",
                     { className: "dtm-actions" },
-                    hasConflict || (account.lastFailure && !isRateLimited)
+                    hasConflict || hasInvalidDevice || account.lastFailure
                       ? h(
                           "button",
                           {
                             type: "button",
-                            className: "dtm-btn dtm-btn-primary",
+                            className:
+                              hasConflict || hasInvalidDevice || !isRateLimited ? "dtm-btn dtm-btn-primary" : "dtm-btn",
                             disabled: busy !== "",
                             title: t("label.launchLoginHint"),
                             onClick: () => void onLaunchLogin(account),
@@ -1367,6 +1384,7 @@ window.__ModuleLoader__.load({
                       `${t("label.deviceConflictRow")}: ${conflictPeers.join("、")} (${account.deviceId ?? ""})`,
                     )
                   : null,
+                hasInvalidDevice ? h("div", { className: "dtm-failure" }, t("label.invalidDeviceHint")) : null,
                 account.lastFailure ? h("div", { className: "dtm-failure" }, account.lastFailure) : null,
               );
             }),

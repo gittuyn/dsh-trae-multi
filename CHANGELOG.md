@@ -3,6 +3,20 @@
 Every release, newest first. Versions follow the plugin's own `package.json`; the
 repository tags are `v<version>`.
 
+## v0.13.4 — keep seeded device ids in the 1... range and flag fallback UUID devices
+
+- **Fixed:** `generateUniqueDeviceId()` now generates 16-digit numeric ids in
+  the `1...` range (`1000000000000000`–`1999999999999999`), matching real Trae
+  CN device ids (`1494...`, `1773...`, `1893...`). Live measurements showed
+  high-leading-digit seeded ids (`5925...`, `7693...`) and fallback UUID device
+  ids persistently receiving `4011` on `llm_utils_chat`.
+- **Improved:** accounts whose resolved `deviceId` is a fallback UUID (e.g.
+  from a default `Trae CN` directory with ambiguous device entries) are now
+  flagged with an **Invalid device id** badge and a one-click **Re-login
+  isolated** action, and retiring a superseded mirror after isolated re-login
+  now also cleans up invalid-device and explicitly re-logged-in mirrors inside
+  `$DSH_HOME/trae-multi/profiles/`.
+
 ## v0.13.3 — cool down rate-limited accounts (429 / 4011) in automatic mode
 
 - **Fixed:** `RotatingClient` now includes `soft_rate` (HTTP 429 / Trae `4011`,
