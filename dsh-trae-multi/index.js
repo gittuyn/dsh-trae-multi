@@ -38,9 +38,11 @@ import {
   modelEconomics as sharedModelEconomics,
   planProviderRoutes,
   prefersCandidate,
+  orderRotationCandidates,
   safeProfileSlotName,
   sanitizedTraeLaunchEnv,
   seedStorageDocument,
+  shouldCooldownFailure,
   traeExecutableCandidates,
 } from "./lib/decisions.js";
 
@@ -243,7 +245,6 @@ function deriveDeviceIdentity(base, accountId) {
  * The cursor advances per request, not per failure, which is what lets concurrent
  * requests land on different accounts.
  */
-const HEALTHY_FAILURE_KINDS = new Set(["authentication", "hard_credit", "unconfigured"]);
 const ACCOUNT_COOLDOWN_MS = 60_000;
 
 /**
@@ -299,26 +300,35 @@ class RotatingClient {
     return [...this.entries].sort((a, b) => score(b) - score(a))[0];
   }
 
+  /** Put an account into cooldown (e.g. after a 429 rate-limit probe). */
+  cool(label, durationMs = ACCOUNT_COOLDOWN_MS) {
+    if (typeof label === "string" && label !== "") {
+      this.cooledUntil.set(label, Date.now() + durationMs);
+    }
+  }
+
+  /** Clear cooldown for an account (e.g. after a manual probe succeeds). */
+  uncool(label) {
+    if (typeof label === "string" && label !== "") {
+      this.cooledUntil.delete(label);
+    }
+  }
+
   /**
-   * Accounts that failed for an account-level reason are skipped for a while, so a
-   * dead credential stops costing every other request a wasted round-trip. The
-   * cursor still advances per request, which is what keeps two healthy accounts
-   * serving two concurrent requests at the same time.
+   * Accounts that failed for an account-level or rate-limit reason are skipped
+   * for a while in automatic mode so a dead or throttled account stops taking
+   * wasted hits on every request. An explicitly pinned account is still tried
+   * first so cooldown never silently moves pinned billing.
    */
   order() {
-    const now = Date.now();
     const head = this.primary();
-    const rest = this.entries.filter((entry) => entry !== head);
-    const healthy = [];
-    const cooling = [];
-    for (const entry of [head, ...rest]) {
-      const cool = (this.cooledUntil.get(entry.label) ?? 0) > now;
-      // The chosen account is tried even while cooling: a user who pinned it wants
-      // it tried, and a one-minute cooldown must not silently move their billing.
-      if (cool && entry !== head) cooling.push(entry);
-      else healthy.push(entry);
-    }
-    return [...healthy, ...cooling];
+    return orderRotationCandidates({
+      entries: this.entries,
+      primaryId: head?.accountId,
+      pinnedId: this.preferred(),
+      cooledUntilByLabel: this.cooledUntil,
+      now: Date.now(),
+    });
   }
 
   /** Which account answered which request, newest last; bounded so it cannot grow. */
@@ -368,7 +378,7 @@ class RotatingClient {
         }
         return result;
       }
-      if (HEALTHY_FAILURE_KINDS.has(result?.kind)) {
+      if (shouldCooldownFailure(result?.kind)) {
         this.cooledUntil.set(entry.label, Date.now() + ACCOUNT_COOLDOWN_MS);
       }
       this.record(entry, false);
@@ -2868,9 +2878,13 @@ export function apply(ctx, config) {
           );
           if (result.ok === true) {
             status.failures = others;
+            rotatorClient?.uncool?.(providerIdOf(account.id));
           } else {
             const detail = String(result.error ?? result.bodyHead ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
             status.failures = [...others, `${short}: HTTP ${result.status} ${detail}`.trim()];
+            if (result.status === 429 || result.status === 401 || result.status === 402 || result.status === 403) {
+              rotatorClient?.cool?.(providerIdOf(account.id));
+            }
           }
           persist();
           sendJson(res, 200, { result, state: stateSnapshot() });

@@ -1207,6 +1207,9 @@ window.__ModuleLoader__.load({
               const checkinRow = checkinOf(account.id);
               const conflictPeers = Array.isArray(account.deviceConflictWith) ? account.deviceConflictWith : [];
               const hasConflict = conflictPeers.length > 0;
+              const isRateLimited =
+                typeof account.lastFailure === "string" &&
+                (/^HTTP 429\b/i.test(account.lastFailure) || account.lastFailure.includes("soft_rate"));
               const tone = account.cooling ? "warn" : account.lastFailure ? "bad" : hasConflict ? "warn" : "ok";
               const statusText = account.cooling ? t("label.cooling") : account.lastFailure ? t("label.failed") : t("label.ok");
               const left = remaining(account.tokenExpiresAt);
@@ -1262,7 +1265,7 @@ window.__ModuleLoader__.load({
                   h(
                     "div",
                     { className: "dtm-actions" },
-                    hasConflict || account.lastFailure
+                    hasConflict || (account.lastFailure && !isRateLimited)
                       ? h(
                           "button",
                           {

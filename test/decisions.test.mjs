@@ -17,6 +17,7 @@ import {
   isOfficialModel,
   modelEconomics,
   modelSource,
+  orderRotationCandidates,
   planProviderRoutes,
   prefersCandidate,
   providerIdOf,
@@ -24,6 +25,7 @@ import {
   safeProfileSlotName,
   sanitizedTraeLaunchEnv,
   seedStorageDocument,
+  shouldCooldownFailure,
   traeExecutableCandidates,
 } from "../dsh-trae-multi/lib/decisions.js";
 
@@ -488,6 +490,71 @@ eq("sanitized env strips NODE_OPTIONS", "NODE_OPTIONS" in cleanEnv, false);
 eq("sanitized env strips VSCODE_*", "VSCODE_IPC_HOOK" in cleanEnv, false);
 eq("sanitized env keeps normal OS vars", cleanEnv.LOCALAPPDATA, "C:\\Users\\Tony\\AppData\\Local");
 eq("sanitized env keeps unrelated vars", cleanEnv.CUSTOM_OK, "keep");
+
+// ---------------------------------------------------------------------------
+console.log("\n# rate-limit cooldown and automatic failover ordering");
+// ---------------------------------------------------------------------------
+eq("soft_rate (429 / 4011) triggers account cooldown", shouldCooldownFailure("soft_rate"), true);
+eq("authentication (401) triggers account cooldown", shouldCooldownFailure("authentication"), true);
+eq("hard_credit (4008) triggers account cooldown", shouldCooldownFailure("hard_credit"), true);
+eq("client error (400) does not cool the whole account", shouldCooldownFailure("client"), false);
+
+const rotEntries = [
+  { accountId: "wang", label: "trae-cn-wang" },
+  { accountId: "tony", label: "trae-cn-tony" },
+];
+const cooledWang = new Map([["trae-cn-wang", NOW + 60_000]]);
+
+eq(
+  "auto mode moves a cooling primary account behind healthy accounts",
+  orderRotationCandidates({
+    entries: rotEntries,
+    primaryId: "wang",
+    pinnedId: "",
+    cooledUntilByLabel: cooledWang,
+    now: NOW,
+  }).map((e) => e.accountId),
+  ["tony", "wang"],
+);
+
+eq(
+  "pinned mode still tries the explicitly pinned account first even while cooling",
+  orderRotationCandidates({
+    entries: rotEntries,
+    primaryId: "wang",
+    pinnedId: "wang",
+    cooledUntilByLabel: cooledWang,
+    now: NOW,
+  }).map((e) => e.accountId),
+  ["wang", "tony"],
+);
+
+eq(
+  "expired cooldown restores primary account to the front",
+  orderRotationCandidates({
+    entries: rotEntries,
+    primaryId: "wang",
+    pinnedId: "",
+    cooledUntilByLabel: cooledWang,
+    now: NOW + 61_000,
+  }).map((e) => e.accountId),
+  ["wang", "tony"],
+);
+
+eq(
+  "when every account is cooling, all entries are still tried in priority order",
+  orderRotationCandidates({
+    entries: rotEntries,
+    primaryId: "wang",
+    pinnedId: "",
+    cooledUntilByLabel: new Map([
+      ["trae-cn-wang", NOW + 60_000],
+      ["trae-cn-tony", NOW + 60_000],
+    ]),
+    now: NOW,
+  }).map((e) => e.accountId),
+  ["wang", "tony"],
+);
 
 // ---------------------------------------------------------------------------
 console.log(`\n${checks} checks, ${failures} failure(s)`);

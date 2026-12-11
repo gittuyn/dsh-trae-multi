@@ -3,6 +3,18 @@
 Every release, newest first. Versions follow the plugin's own `package.json`; the
 repository tags are `v<version>`.
 
+## v0.13.3 — cool down rate-limited accounts (429 / 4011) in automatic mode
+
+- **Fixed:** `RotatingClient` now includes `soft_rate` (HTTP 429 / Trae `4011`,
+  `3004`, `4017`) in the 60-second account cooldown set, and in automatic mode a
+  cooling primary account now genuinely yields to healthy accounts instead of
+  being hit first on every turn (explicitly pinned accounts still keep priority).
+- **Improved:** manual `/test` probes that return `429` / `401` / `402` / `403`
+  now immediately place that account into cooldown (and a passing probe clears
+  cooldown immediately); the settings UI no longer suggests **Re-login isolated**
+  for a pure `HTTP 429` (`soft_rate`) rate limit so users are not nudged into
+  unnecessary re-logins.
+
 ## v0.13.2 — prevent EPIPE crash in spawned Trae CN main process
 
 - **Fixed:** `launchIsolatedLogin()` piped `stderr` during the 800 ms startup

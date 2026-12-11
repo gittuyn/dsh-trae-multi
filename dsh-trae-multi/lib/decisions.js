@@ -479,3 +479,55 @@ export function sanitizedTraeLaunchEnv(env = {}) {
   }
   return out;
 }
+
+/**
+ * Failure kinds that should put an account into cooldown so automatic failover
+ * routes around it instead of hammering a dead or rate-limited account on every
+ * turn. Includes `soft_rate` (HTTP 429 / Trae 4011, 3004, 4017).
+ */
+export const COOLDOWN_FAILURE_KINDS = Object.freeze([
+  "authentication",
+  "hard_credit",
+  "unconfigured",
+  "soft_rate",
+]);
+
+const COOLDOWN_FAILURE_SET = new Set(COOLDOWN_FAILURE_KINDS);
+
+export function shouldCooldownFailure(kind) {
+  return typeof kind === "string" && COOLDOWN_FAILURE_SET.has(kind);
+}
+
+/**
+ * Order candidate accounts for one chat request, honouring cooldowns.
+ *
+ * In automatic mode (`pinnedId === ""`), a cooling primary account yields to
+ * healthy accounts so a rate-limited (`429 soft_rate`) or broken account stops
+ * taking wasted hits on every turn. When the user explicitly pinned an account
+ * (`pinnedId === entry.accountId`), the pin stays first so a one-minute
+ * cooldown never silently moves billing off the account the user chose.
+ */
+export function orderRotationCandidates({
+  entries = [],
+  primaryId,
+  pinnedId = "",
+  cooledUntilByLabel,
+  now = Date.now(),
+}) {
+  if (entries.length === 0) return [];
+  const head = entries.find((entry) => entry.accountId === primaryId) ?? entries[0];
+  const rest = entries.filter((entry) => entry !== head);
+  const healthy = [];
+  const cooling = [];
+  const untilOf = (label) =>
+    typeof cooledUntilByLabel?.get === "function"
+      ? cooledUntilByLabel.get(label) ?? 0
+      : cooledUntilByLabel?.[label] ?? 0;
+  for (const entry of [head, ...rest]) {
+    const isCooling = untilOf(entry.label) > now;
+    const isPinned = typeof pinnedId === "string" && pinnedId !== "" && entry.accountId === pinnedId;
+    if (isCooling && !isPinned) cooling.push(entry);
+    else healthy.push(entry);
+  }
+  return [...healthy, ...cooling];
+}
